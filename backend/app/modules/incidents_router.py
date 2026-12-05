@@ -68,6 +68,8 @@ def _get_incident_full(db: Session, incident_id: UUID) -> Incident:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Incident '{incident_id}' not found.",
         )
+    if inc.reported_at is None:
+        inc.reported_at = inc.created_at
     return inc
 
 
@@ -115,6 +117,9 @@ def list_incidents(
         )
 
     items = query.all()
+    for inc in items:
+        if inc.reported_at is None:
+            inc.reported_at = inc.created_at
     if severity and severity != "all":
         sev = severity.lower()
         items = [

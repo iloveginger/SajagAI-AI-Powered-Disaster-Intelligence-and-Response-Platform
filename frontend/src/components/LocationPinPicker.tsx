@@ -14,23 +14,26 @@ export function LocationPinPicker({
   onSelect: (lat: number, lng: number) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<import("leaflet").Map | null>(null);
+  const markerRef = useRef<import("leaflet").CircleMarker | null>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
 
   useEffect(() => {
     let cancelled = false;
-    let map: import("leaflet").Map | null = null;
-    let marker: import("leaflet").CircleMarker | null = null;
 
     (async () => {
       const L = await import("leaflet");
-      if (cancelled || !containerRef.current) return;
+      if (cancelled || !containerRef.current || mapRef.current) return;
 
       const start: [number, number] =
         latitude !== null && longitude !== null ? [latitude, longitude] : NEPAL_CENTER;
 
-      map = L.map(containerRef.current, {
+      const map = L.map(containerRef.current, {
         center: start,
         zoom: latitude !== null && longitude !== null ? 12 : 7,
       });
+      mapRef.current = map;
 
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution: "&copy; OpenStreetMap",
@@ -38,7 +41,7 @@ export function LocationPinPicker({
       }).addTo(map);
 
       if (latitude !== null && longitude !== null) {
-        marker = L.circleMarker([latitude, longitude], {
+        markerRef.current = L.circleMarker([latitude, longitude], {
           radius: 9,
           fillColor: "#0284c7",
           color: "#ffffff",
@@ -49,10 +52,10 @@ export function LocationPinPicker({
 
       map.on("click", (ev: import("leaflet").LeafletMouseEvent) => {
         const { lat, lng } = ev.latlng;
-        if (marker && map) {
-          marker.setLatLng([lat, lng]);
-        } else if (map) {
-          marker = L.circleMarker([lat, lng], {
+        if (markerRef.current) {
+          markerRef.current.setLatLng([lat, lng]);
+        } else {
+          markerRef.current = L.circleMarker([lat, lng], {
             radius: 9,
             fillColor: "#0284c7",
             color: "#ffffff",
@@ -60,20 +63,34 @@ export function LocationPinPicker({
             fillOpacity: 0.95,
           }).addTo(map);
         }
-        onSelect(Number(lat.toFixed(6)), Number(lng.toFixed(6)));
+        onSelectRef.current(Number(lat.toFixed(6)), Number(lng.toFixed(6)));
       });
     })();
 
     return () => {
       cancelled = true;
-      if (map) map.remove();
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+        markerRef.current = null;
+      }
     };
-  }, [latitude, longitude, onSelect]);
+    // Initialize map once; pin updates handled below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || latitude === null || longitude === null) return;
+    if (markerRef.current) {
+      markerRef.current.setLatLng([latitude, longitude]);
+    }
+  }, [latitude, longitude]);
 
   return (
     <div className="overflow-hidden rounded-lg border border-slate-300">
       <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">
-        Tap the map to drop an approximate pin
+        Tap the map to place or adjust your location pin
       </div>
       <div ref={containerRef} className="h-52 w-full bg-slate-100" />
     </div>

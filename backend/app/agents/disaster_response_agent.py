@@ -119,7 +119,10 @@ class DisasterResponseAgent:
         )
 
         # 4. Persist incident record first so all subsequent steps are auditable
+        title_text = (ai_payload.summary[:200] if ai_payload.summary else f"{ai_payload.incident_type.capitalize()} Emergency").strip()
         incident = Incident(
+            title=title_text,
+            description=payload.description.strip(),
             incident_type=ai_payload.incident_type,
             original_description=payload.description.strip(),
             translated_description=translated,

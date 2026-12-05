@@ -71,7 +71,7 @@ def post_situation_summary(
             "injuries_reported": inc.injuries_reported,
             "road_blocked": inc.road_blocked,
             "summary": inc.ai_summary or inc.original_description[:200],
-            "reported_at": inc.reported_at.isoformat(),
+            "reported_at": (inc.reported_at or inc.created_at).isoformat() if (inc.reported_at or inc.created_at) else "unknown",
         }
         for inc in incidents
     ]

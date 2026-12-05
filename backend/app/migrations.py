@@ -29,7 +29,14 @@ def run_migrations(engine: Engine) -> None:
     if "incidents" in inspector.get_table_names():
         inc_cols = {col["name"] for col in inspector.get_columns("incidents")}
         alter_statements = []
+        if dialect == "postgresql":
+            if "title" in inc_cols:
+                alter_statements.append("ALTER TABLE incidents ALTER COLUMN title DROP NOT NULL")
+            if "description" in inc_cols:
+                alter_statements.append("ALTER TABLE incidents ALTER COLUMN description DROP NOT NULL")
         add_map = {
+            "title": "VARCHAR(255)",
+            "description": "TEXT",
             "original_description": "TEXT",
             "location_accuracy": "FLOAT",
             "resolved_address": "VARCHAR(400)",
@@ -53,15 +60,22 @@ def run_migrations(engine: Engine) -> None:
                     logger.info("Applying migration: %s", stmt)
                     conn.execute(text(stmt))
 
-        # Backfill original_description from legacy description column if present
-        if "description" in inc_cols and "original_description" in {
-            col["name"] for col in inspect(engine).get_columns("incidents")
-        }:
-            with engine.begin() as conn:
+        # Backfill legacy columns if present
+        with engine.begin() as conn:
+            if "description" in inc_cols and "original_description" in {
+                col["name"] for col in inspect(engine).get_columns("incidents")
+            }:
                 conn.execute(
                     text(
                         "UPDATE incidents SET original_description = description "
                         "WHERE original_description IS NULL AND description IS NOT NULL"
+                    )
+                )
+            if "reported_at" in {col["name"] for col in inspect(engine).get_columns("incidents")}:
+                conn.execute(
+                    text(
+                        "UPDATE incidents SET reported_at = created_at "
+                        "WHERE reported_at IS NULL AND created_at IS NOT NULL"
                     )
                 )
         # Ensure json column exists if needed

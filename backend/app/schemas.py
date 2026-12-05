@@ -184,8 +184,8 @@ class IncidentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    incident_type: str
-    original_description: str
+    incident_type: str = "other"
+    original_description: str = ""
     translated_description: Optional[str] = None
     original_transcript: Optional[str] = None
     detected_language: Optional[str] = None
@@ -196,20 +196,20 @@ class IncidentOut(BaseModel):
     people_affected: Optional[int] = None
     people_trapped: Optional[int] = None
     injuries_reported: Optional[int] = None
-    road_blocked: bool
-    assistance_required: List[str]
+    road_blocked: bool = False
+    assistance_required: List[str] = Field(default_factory=list)
     ai_summary: Optional[str] = None
     ai_suggested_severity: Optional[str] = None
     confirmed_severity: Optional[str] = None
     ai_confidence: Optional[float] = None
     ai_error: Optional[str] = None
-    status: str
-    is_simulated: bool
+    status: str = "new"
+    is_simulated: bool = False
     response_notes: Optional[str] = None
-    corrected_by_human: bool
-    reported_at: datetime
-    created_at: datetime
-    updated_at: datetime
+    corrected_by_human: bool = False
+    reported_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
     notifications: List[NotificationOut] = Field(default_factory=list)
     assignments: List[IncidentAssignmentOut] = Field(default_factory=list)
     agent_logs: List[AgentActionLogOut] = Field(default_factory=list)

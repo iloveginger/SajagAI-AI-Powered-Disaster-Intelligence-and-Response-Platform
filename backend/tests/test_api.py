@@ -144,6 +144,33 @@ def test_full_agentic_nepali_landslide_workflow_and_deduplication(client: TestCl
     assert stats["critical_incidents"] == 1
     assert stats["simulated_notifications"] >= 2
 
+    # Nearby authorities lookup & human corrections + situation summary
+    nearby = client.get(
+        "/api/authorities/nearby",
+        params={"latitude": 27.7915, "longitude": 85.8812, "incident_type": "landslide"},
+        headers=headers,
+    )
+    assert nearby.status_code == 200
+    assert len(nearby.json()) >= 2
+
+    patch_res = client.patch(
+        f"/api/incidents/{incident_id}/status",
+        json={
+            "status": "responding",
+            "people_trapped": 4,
+            "response_notes": "Field team corrected trapped count to 4.",
+        },
+        headers=headers,
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["status"] == "responding"
+    assert patch_res.json()["people_trapped"] == 4
+    assert patch_res.json()["corrected_by_human"] is True
+
+    sitrep = client.post("/api/dashboard/situation-summary", headers=headers)
+    assert sitrep.status_code == 200
+    assert sitrep.json()["ai_assisted"] is True
+
 
 def test_location_denied_gemini_failure_and_no_matching_authority(client: TestClient):
     headers = _login_responder(client)
@@ -238,3 +265,86 @@ def test_audio_failure_and_mock_transcription(client: TestClient):
         )
     assert ok.status_code == 200
     assert ok.json()["detected_language"] == "Nepali"
+
+
+def test_health_check_endpoint(client: TestClient):
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["service"] == "Sajag AI"
+    assert "demo_mode" in data
+    assert "gemini_configured" in data
+
+
+def test_authorities_crud_and_safety_rules(client: TestClient):
+    headers = _login_responder(client)
+
+    # 1. List authorities
+    list_res = client.get("/api/authorities", headers=headers)
+    assert list_res.status_code == 200
+    auths = list_res.json()
+    assert len(auths) >= 6
+
+    # 2. Create verified authority
+    create_res = client.post(
+        "/api/authorities",
+        json={
+            "organization_name": "[TEST] Dolakha Emergency Volunteer Group",
+            "organization_type": "rescue",
+            "phone_number": "+977-9800000999",
+            "sms_enabled": True,
+            "latitude": 27.67,
+            "longitude": 86.03,
+            "service_area": "Dolakha District",
+            "service_radius_km": 40.0,
+            "supported_incident_types": ["landslide", "earthquake"],
+            "is_verified": True,
+            "is_demo": True,
+        },
+        headers=headers,
+    )
+    assert create_res.status_code == 201
+    created_id = create_res.json()["id"]
+
+    # 3. Duplicate name should be rejected with 409
+    dup_res = client.post(
+        "/api/authorities",
+        json={
+            "organization_name": "[TEST] Dolakha Emergency Volunteer Group",
+            "organization_type": "rescue",
+            "phone_number": "+977-9800000999",
+            "sms_enabled": True,
+            "latitude": 27.67,
+            "longitude": 86.03,
+            "service_area": "Dolakha District",
+            "service_radius_km": 40.0,
+            "supported_incident_types": ["landslide"],
+            "is_verified": True,
+            "is_demo": True,
+        },
+        headers=headers,
+    )
+    assert dup_res.status_code == 409
+
+    # 4. Nearby lookup finds the new authority
+    nearby_res = client.get(
+        "/api/authorities/nearby",
+        params={"latitude": 27.67, "longitude": 86.03, "incident_type": "landslide"},
+        headers=headers,
+    )
+    assert nearby_res.status_code == 200
+    matched_ids = [m["authority"]["id"] for m in nearby_res.json()]
+    assert created_id in matched_ids
+
+
+def test_twilio_refuses_official_nepalese_emergency_shortcodes():
+    from app.services.sms import TwilioSMSProvider
+
+    provider = TwilioSMSProvider(account_sid="AC123", auth_token="tok456", sender_id="SAJAGAI")
+    for blocked_num in ["100", "1114", "101", "+977100", "+9771114"]:
+        res = provider.send(blocked_num, "Test message")
+        assert res.success is False
+        assert res.delivery_status == "failed"
+        assert "protected emergency shortcode" in res.error_message
+

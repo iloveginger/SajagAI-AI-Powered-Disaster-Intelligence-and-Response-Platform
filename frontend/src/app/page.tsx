@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,10 +11,21 @@ import {
 } from "lucide-react";
 import { PublicHeader } from "@/components/PublicHeader";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
-import { LocationPinPicker } from "@/components/LocationPinPicker";
 import { DeliveryBadge } from "@/components/Badges";
 import { submitEmergencyAlert } from "@/lib/api";
 import type { ReporterSubmissionResponse } from "@/types";
+
+const LocationPinPicker = dynamic(
+  () => import("@/components/LocationPinPicker").then((mod) => mod.LocationPinPicker),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 w-full bg-slate-100 flex items-center justify-center text-sm text-slate-500 rounded-lg">
+        Loading map picker...
+      </div>
+    ),
+  }
+);
 
 type LocationState = "detecting" | "detected" | "unavailable";
 
@@ -25,6 +37,7 @@ export default function HomePage() {
 
   // Location state
   const [locState, setLocState] = useState<LocationState>("detecting");
+  const [locSource, setLocSource] = useState<"gps" | "pin" | "none">("none");
   const [latitude, setLatitude] = useState<number | null>(null);
   const [longitude, setLongitude] = useState<number | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
@@ -54,9 +67,12 @@ export default function HomePage() {
         setLongitude(pos.coords.longitude);
         setAccuracy(pos.coords.accuracy);
         setLocState("detected");
+        setLocSource("gps");
+        setShowPinPicker(false);
       },
       () => {
         setLocState("unavailable");
+        setLocSource("none");
       },
       { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
     );
@@ -73,6 +89,7 @@ export default function HomePage() {
     setDetectedLanguage("");
     setManualLocation("");
     setShowPinPicker(false);
+    setLocSource(latitude !== null && longitude !== null ? "gps" : "none");
     setIsSimulated(false);
     setError(null);
     setConfirmation(null);
@@ -91,6 +108,8 @@ export default function HomePage() {
     setLongitude(85.8812);
     setAccuracy(25);
     setLocState("detected");
+    setLocSource("gps");
+    setShowPinPicker(false);
     setManualLocation("Barhabise, Sindhupalchok");
     setIsSimulated(true);
     setError(null);
@@ -289,7 +308,7 @@ export default function HomePage() {
                     >
                       Refresh GPS
                     </button>
-                    {locState === "unavailable" && (
+                    {(locState === "unavailable" || locSource === "pin") && (
                       <button
                         type="button"
                         onClick={() => setShowPinPicker((v) => !v)}
@@ -301,7 +320,7 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                {locState === "unavailable" && (
+                {(locState === "unavailable" || locSource === "pin" || showPinPicker) && (
                   <div className="mt-3 space-y-3">
                     <input
                       type="text"
@@ -319,6 +338,7 @@ export default function HomePage() {
                           setLongitude(lng);
                           setAccuracy(500);
                           setLocState("detected");
+                          setLocSource("pin");
                         }}
                       />
                     )}

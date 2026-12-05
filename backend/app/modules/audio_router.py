@@ -15,5 +15,4 @@ async def post_transcribe_audio(audio: UploadFile = File(...)):
     return transcribe_audio_with_gemini(
         audio_bytes=audio_bytes,
         mime_type=mime_type,
-        audio_url=None,
     )

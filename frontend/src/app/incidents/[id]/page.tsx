@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -12,8 +13,19 @@ import {
 } from "lucide-react";
 import { PublicHeader } from "@/components/PublicHeader";
 import { DeliveryBadge, SeverityBadge, StatusBadge } from "@/components/Badges";
-import { ResponderMap } from "@/components/ResponderMap";
 import { ResponderLoginGate } from "@/components/ResponderLoginGate";
+
+const ResponderMap = dynamic(
+  () => import("@/components/ResponderMap").then((mod) => mod.ResponderMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 w-full bg-slate-100 flex items-center justify-center text-sm text-slate-500 rounded-lg">
+        Loading response map...
+      </div>
+    ),
+  }
+);
 import {
   acknowledgeIncident,
   clearSession,

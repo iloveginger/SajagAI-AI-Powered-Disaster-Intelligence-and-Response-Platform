@@ -94,7 +94,6 @@ def _strip_json_fences(raw_text: str) -> str:
 def transcribe_audio_with_gemini(
     audio_bytes: bytes,
     mime_type: str,
-    audio_url: Optional[str] = None,
 ) -> AudioTranscriptionResponse:
     """Transcribe and translate emergency audio using Gemini multimodal audio input."""
     settings = get_settings()
@@ -169,7 +168,6 @@ def transcribe_audio_with_gemini(
         english_translation=payload.english_translation.strip(),
         transcription_confidence=payload.transcription_confidence,
         requires_human_review=True,
-        audio_url=audio_url,
         model_used=model_name,
         unclear_audio=unclear,
         warning=warning,
