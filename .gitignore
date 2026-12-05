@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+frontend/.next/
+frontend/out/
+frontend/build/
+
+# Local development database & uploads
+backend/*.db
+backend/*.sqlite*
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Logs
+*.log
