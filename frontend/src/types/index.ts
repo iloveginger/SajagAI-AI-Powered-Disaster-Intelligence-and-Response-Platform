@@ -1,122 +1,150 @@
-export type IncidentType = "flood" | "landslide" | "other";
+export type DisasterType = "flood" | "landslide" | "earthquake" | "fire" | "other";
 export type SeverityLevel = "low" | "medium" | "high" | "critical";
-export type IncidentStatus = "pending" | "verified" | "assigned" | "resolved" | "rejected";
-export type TeamAvailability = "available" | "deployed" | "unavailable";
+export type IncidentStatus =
+  | "new"
+  | "pending_review"
+  | "acknowledged"
+  | "investigating"
+  | "responding"
+  | "resolved";
 
-export interface AIAnalysis {
+export interface Authority {
   id: string;
-  incident_id: string;
-  predicted_type: string;
-  suggested_severity: SeverityLevel | string;
-  summary: string;
-  confidence: number;
-  extracted_information: {
-    people_affected?: number | null;
-    people_trapped?: number | null;
-    road_blocked?: boolean | null;
-    assistance_required?: string[];
-    visual_observations?: string[];
-    reported_facts?: string[];
-  };
-  missing_information: string[];
-  requires_human_review: boolean;
-  model_name?: string | null;
-  analysis_error?: string | null;
+  organization_name: string;
+  organization_type: string;
+  phone_number: string;
+  sms_enabled: boolean;
+  email?: string | null;
+  latitude: number;
+  longitude: number;
+  service_area: string;
+  service_radius_km: number;
+  supported_incident_types: string[];
+  availability_status: string;
+  is_verified: boolean;
+  is_active: boolean;
+  last_verified_at?: string | null;
+  is_demo: boolean;
   created_at: string;
 }
 
-export interface TeamSummary {
-  id: string;
-  team_name: string;
-  team_type: string;
-  availability_status: TeamAvailability;
-  created_at: string;
+export interface NearbyAuthorityMatch {
+  authority: Authority;
+  distance_km: number;
+  relevance_score: number;
+  selection_reason: string;
 }
 
-export interface Assignment {
+export interface NotificationRecord {
   id: string;
   incident_id: string;
-  team_id: string;
+  authority_id?: string | null;
+  channel: string;
+  recipient: string;
+  message: string;
+  provider_message_id?: string | null;
+  delivery_status: string;
+  is_simulated: boolean;
+  attempt_count: number;
+  sent_at?: string | null;
+  delivered_at?: string | null;
+  error_message?: string | null;
+  authority?: Authority | null;
+}
+
+export interface IncidentAssignment {
+  id: string;
+  incident_id: string;
+  authority_id: string;
   assigned_at: string;
-  assignment_status: "active" | "completed" | "cancelled";
-  team?: TeamSummary | null;
+  acknowledged_at?: string | null;
+  assignment_status: string;
+  authority?: Authority | null;
+}
+
+export interface AgentActionLog {
+  id: string;
+  incident_id: string;
+  action_name: string;
+  input_summary?: string | null;
+  output_summary?: string | null;
+  status: string;
+  error_message?: string | null;
+  created_at: string;
 }
 
 export interface Incident {
   id: string;
-  title: string;
-  description: string;
-  original_transcript?: string | null;
+  incident_type: DisasterType | string;
+  original_description: string;
   translated_description?: string | null;
+  original_transcript?: string | null;
   detected_language?: string | null;
-  audio_url?: string | null;
-  incident_type: IncidentType | string;
   latitude?: number | null;
   longitude?: number | null;
-  address?: string | null;
+  location_accuracy?: number | null;
+  resolved_address?: string | null;
   people_affected?: number | null;
   people_trapped?: number | null;
+  injuries_reported?: number | null;
   road_blocked: boolean;
   assistance_required: string[];
-  image_url?: string | null;
+  ai_summary?: string | null;
+  ai_suggested_severity?: SeverityLevel | string | null;
+  confirmed_severity?: SeverityLevel | string | null;
+  ai_confidence?: number | null;
+  ai_error?: string | null;
   status: IncidentStatus;
-  confirmed_severity?: SeverityLevel | null;
   is_simulated: boolean;
-  reported_by?: string | null;
+  response_notes?: string | null;
+  corrected_by_human: boolean;
+  reported_at: string;
   created_at: string;
   updated_at: string;
-  ai_analysis?: AIAnalysis | null;
-  assignments: Assignment[];
+  notifications: NotificationRecord[];
+  assignments: IncidentAssignment[];
+  agent_logs: AgentActionLog[];
 }
 
-export interface TeamIncidentBrief {
-  id: string;
-  title: string;
-  status: IncidentStatus;
-  confirmed_severity?: SeverityLevel | null;
-  address?: string | null;
+export interface DeliveryState {
+  organization_name: string;
+  channel: string;
+  delivery_status: string;
+  is_simulated: boolean;
+  error_message?: string | null;
+}
+
+export interface ReporterSubmissionResponse {
+  incident_id: string;
+  message: string;
+  processed: boolean;
   incident_type: string;
-}
-
-export interface ResponseTeam {
-  id: string;
-  team_name: string;
-  team_type: string;
-  availability_status: TeamAvailability;
-  created_at: string;
-  assigned_incidents: TeamIncidentBrief[];
+  detected_location: string;
+  location_accuracy_uncertain: boolean;
+  notification_summary: string;
+  notified_authorities_count: number;
+  delivery_states: DeliveryState[];
+  status: string;
+  reported_at: string;
 }
 
 export interface DashboardStats {
-  total_incidents: number;
-  pending_verification: number;
-  verified_incidents: number;
-  critical_ai_suggested: number;
-  assigned_incidents: number;
+  total_active_incidents: number;
+  new_incidents: number;
+  critical_incidents: number;
+  awaiting_acknowledgement: number;
   resolved_incidents: number;
-  rejected_incidents: number;
-  flood_incidents: number;
-  landslide_incidents: number;
-  other_incidents: number;
-  reported_road_blockages: number;
-  reported_trapped_people: number;
-  reported_affected_people: number;
-  requested_assistance_counts: Record<string, number>;
+  total_notifications_sent: number;
+  simulated_notifications: number;
+  failed_notifications: number;
 }
 
-export interface SituationReport {
+export interface SituationSummary {
   generated_at: string;
+  summary: string;
   ai_assisted: boolean;
-  unverified_notice: string;
   model_used?: string | null;
-  ai_error?: string | null;
-  stats: DashboardStats;
-  report: {
-    situation_overview: string;
-    important_incidents_requiring_review: string[];
-    resource_shortages_mentioned: string[];
-    suggested_operator_actions: string[];
-  };
+  error?: string | null;
 }
 
 export interface AudioTranscription {
@@ -125,8 +153,14 @@ export interface AudioTranscription {
   english_translation: string;
   transcription_confidence: number;
   requires_human_review: boolean;
-  audio_url?: string | null;
-  model_used?: string | null;
   unclear_audio: boolean;
+  model_used?: string | null;
   warning?: string | null;
+}
+
+export interface AuthSession {
+  access_token: string;
+  user_name: string;
+  user_email: string;
+  role: string;
 }

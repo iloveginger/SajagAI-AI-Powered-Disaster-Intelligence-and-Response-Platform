@@ -1,13 +1,12 @@
-"""Automated tests for Sajag AI FastAPI backend."""
+"""Comprehensive automated tests for Sajag AI Agentic Disaster Response Platform."""
 
-import io
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -16,27 +15,26 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+# Ensure unit tests run against isolated in-memory SQLite even if host .env configures PostgreSQL
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["GEMINI_API_KEY"] = ""
+os.environ["SMS_PROVIDER"] = "demo"
+os.environ["DEMO_MODE"] = "true"
+os.environ["ENABLE_REVERSE_GEOCODING"] = "false"
+
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.schemas import (  # noqa: E402
-    AudioTranscriptionResponse,
-    GeminiIncidentAnalysisPayload,
-    SituationReportAIContent,
-)
-from app.seed import ensure_default_teams  # noqa: E402
-
-
-def _make_test_png_bytes() -> bytes:
-    buf = io.BytesIO()
-    img = Image.new("RGB", (64, 64), color=(140, 90, 60))
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+from app.schemas import AudioTranscriptionResponse, GeminiIncidentAnalysisPayload  # noqa: E402
+from app.seed import seed_demo_data  # noqa: E402
+from app.services.sms import SMSResult  # noqa: E402
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+def client(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("SMS_PROVIDER", "demo")
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("ENABLE_REVERSE_GEOCODING", "false")
     from app.config import get_settings
 
     get_settings.cache_clear()
@@ -50,7 +48,7 @@ def client(tmp_path, monkeypatch):
     Base.metadata.create_all(bind=engine)
 
     seed_db = TestingSessionLocal()
-    ensure_default_teams(seed_db)
+    seed_demo_data(seed_db)
     seed_db.close()
 
     def override_get_db():
@@ -67,184 +65,176 @@ def client(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-def test_health_and_default_teams(client: TestClient):
-    res = client.get("/api/health")
+def _login_responder(client: TestClient) -> dict:
+    res = client.post(
+        "/api/auth/login",
+        json={"email": "responder@sajag.demo", "password": "demo-responder-123"},
+    )
     assert res.status_code == 200
-    assert res.json()["status"] == "ok"
-
-    teams_res = client.get("/api/teams")
-    assert teams_res.status_code == 200
-    teams = teams_res.json()
-    assert len(teams) >= 5
-    assert all(t["availability_status"] == "available" for t in teams)
+    token = res.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
-def test_create_nepali_incident_and_responder_workflow(client: TestClient):
+def test_full_agentic_nepali_landslide_workflow_and_deduplication(client: TestClient):
+    assert client.get("/api/incidents").status_code == 401
+    headers = _login_responder(client)
+
     mock_ai = (
         GeminiIncidentAnalysisPayload(
+            detected_language="Romanized Nepali",
+            english_translation="A landslide occurred near our house. Three people are inside. The road is also blocked. We need urgent rescue.",
             incident_type="landslide",
-            suggested_severity="critical",
-            summary="Citizen reports a landslide near their home with 3 people trapped and road access blocked.",
+            urgency="critical",
+            confidence=0.92,
+            summary="Reporter claims a landslide near their house trapped 3 people and blocked the road.",
             people_affected=None,
             people_trapped=3,
+            injuries_reported=None,
             road_blocked=True,
-            assistance_required=["rescue_team"],
-            visual_observations=["Mud and debris visible on slope (does not independently confirm trapped individuals)"],
-            reported_facts=["Landslide near home", "3 people reported trapped", "Road blocked", "Urgent rescue requested"],
-            missing_information=["Exact ward/tole name"],
-            confidence=0.89,
-            requires_human_review=True,
+            assistance_required=["rescue"],
         ),
         "gemini-2.5-flash",
         None,
     )
 
-    with patch("app.services.incidents.analyze_incident_with_gemini", return_value=mock_ai):
-        res = client.post(
-            "/api/incidents",
-            data={
-                "description": "Hamro ghar najik pahiro gayo. Tin jana manche bhitra chan. Bato pani banda cha. Hamilai chito uddhar chahiyo.",
-                "incident_type": "landslide",
-                "latitude": "27.7915",
-                "longitude": "85.8812",
-                "address": "Barhabise, Sindhupalchok",
-                "assistance_required": '["rescue"]',
-                "is_simulated": "true",
-            },
-            files={"image": ("landslide.png", _make_test_png_bytes(), "image/png")},
-        )
+    payload = {
+        "description": "Hamro ghar najik pahiro gayo. Tin jana manche bhitra chan. Bato pani banda cha. Hamilai chito uddhar chahiyo.",
+        "latitude": 27.7915,
+        "longitude": 85.8812,
+        "location_accuracy": 25.0,
+        "idempotency_key": "idem-sindhupalchok-1",
+        "is_simulated": True,
+    }
 
-    assert res.status_code == 201
-    created = res.json()
-    incident_id = created["id"]
-    assert created["status"] == "pending"
-    assert created["confirmed_severity"] is None
-    assert created["image_url"].startswith("/uploads/images/")
-    assert created["ai_analysis"]["predicted_type"] == "landslide"
-    assert created["ai_analysis"]["suggested_severity"] == "critical"
-    assert created["ai_analysis"]["requires_human_review"] is True
-    assert created["ai_analysis"]["extracted_information"]["people_trapped"] == 3
-    assert created["ai_analysis"]["extracted_information"]["road_blocked"] is True
+    with patch("app.agents.disaster_response_agent.analyze_report", return_value=mock_ai):
+        res1 = client.post("/api/incidents", json=payload)
+        res2 = client.post("/api/incidents", json=payload)
 
-    # Filter checks
-    filtered = client.get("/api/incidents", params={"incident_type": "landslide", "severity": "critical"})
-    assert filtered.status_code == 200
-    assert len(filtered.json()) == 1
+    assert res1.status_code == 201
+    body = res1.json()
+    incident_id = body["incident_id"]
+    assert body["processed"] is True
+    assert body["incident_type"] == "landslide"
+    assert body["notified_authorities_count"] >= 2
+    assert any(d["delivery_status"] == "simulated_sent" and d["is_simulated"] for d in body["delivery_states"])
 
-    # Verify incident (human sets confirmed severity)
-    verify_res = client.patch(
-        f"/api/incidents/{incident_id}/verify",
-        json={"action": "verify", "confirmed_severity": "critical"},
+    assert res2.status_code == 201
+    assert res2.json()["incident_id"] == incident_id
+
+    detail = client.get(f"/api/incidents/{incident_id}", headers=headers).json()
+    assert detail["detected_language"] == "Romanized Nepali"
+    assert detail["people_trapped"] == 3
+    assert detail["road_blocked"] is True
+    assert detail["confirmed_severity"] is None
+    assert len(detail["agent_logs"]) >= 5
+    sms_notifs = [n for n in detail["notifications"] if n["channel"] == "sms"]
+    assert len(sms_notifs) == body["notified_authorities_count"]
+
+    ack_res = client.post(
+        f"/api/incidents/{incident_id}/acknowledge",
+        json={"confirmed_severity": "critical", "notes": "Dispatching Barhabise team."},
+        headers=headers,
     )
-    assert verify_res.status_code == 200
-    assert verify_res.json()["status"] == "verified"
-    assert verify_res.json()["confirmed_severity"] == "critical"
+    assert ack_res.status_code == 200
+    assert ack_res.json()["status"] == "acknowledged"
+    assert ack_res.json()["confirmed_severity"] == "critical"
 
-    # Assign a rescue team
-    teams = client.get("/api/teams").json()
-    team_id = teams[0]["id"]
-    assign_res = client.post(f"/api/incidents/{incident_id}/assign", json={"team_id": team_id})
-    assert assign_res.status_code == 200
-    assert assign_res.json()["status"] == "assigned"
-    assert len(assign_res.json()["assignments"]) == 1
-
-    teams_after_assign = client.get("/api/teams").json()
-    deployed_team = next(t for t in teams_after_assign if t["id"] == team_id)
-    assert deployed_team["availability_status"] == "deployed"
-    assert len(deployed_team["assigned_incidents"]) == 1
-
-    # Stats check uses real DB values
-    stats = client.get("/api/dashboard/stats").json()
-    assert stats["total_incidents"] == 1
-    assert stats["assigned_incidents"] == 1
-    assert stats["landslide_incidents"] == 1
-    assert stats["reported_trapped_people"] == 3
-    assert stats["reported_road_blockages"] == 1
-
-    # Situation report check
-    mock_sitrep = (
-        SituationReportAIContent(
-            situation_overview="1 active landslide incident in Sindhupalchok with 3 trapped individuals.",
-            important_incidents_requiring_review=[],
-            resource_shortages_mentioned=["Rescue team needed"],
-            suggested_operator_actions=["Coordinate Sindhupalchok road clearance."],
-        ),
-        "gemini-2.5-flash",
-        None,
-    )
-    with patch("app.services.incidents.generate_situation_report_with_gemini", return_value=mock_sitrep):
-        sitrep_res = client.post("/api/dashboard/situation-report")
-    assert sitrep_res.status_code == 200
-    assert sitrep_res.json()["ai_assisted"] is True
-    assert sitrep_res.json()["stats"]["reported_trapped_people"] == 3
-
-    # Mark incident resolved -> frees assigned team
-    resolve_res = client.patch(
-        f"/api/incidents/{incident_id}/status",
-        json={"status": "resolved"},
-    )
-    assert resolve_res.status_code == 200
-    assert resolve_res.json()["status"] == "resolved"
-
-    teams_after_resolve = client.get("/api/teams").json()
-    freed_team = next(t for t in teams_after_resolve if t["id"] == team_id)
-    assert freed_team["availability_status"] == "available"
-    assert freed_team["assigned_incidents"] == []
+    stats = client.get("/api/dashboard/stats", headers=headers).json()
+    assert stats["total_active_incidents"] == 1
+    assert stats["critical_incidents"] == 1
+    assert stats["simulated_notifications"] >= 2
 
 
-def test_gemini_failure_fallback_and_bad_image_rejected(client: TestClient):
-    # Bad image MIME
-    bad_res = client.post(
-        "/api/incidents",
-        data={"description": "Flooding near Koshi river", "incident_type": "flood"},
-        files={"image": ("notes.txt", b"not an image", "text/plain")},
-    )
-    assert bad_res.status_code == 400
+def test_location_denied_gemini_failure_and_no_matching_authority(client: TestClient):
+    headers = _login_responder(client)
 
-    # Gemini API failure fallback (no API key configured)
     res = client.post(
         "/api/incidents",
-        data={"description": "River water entering homes in Saptari", "incident_type": "flood"},
+        json={
+            "description": "Pani badhyo ghar bhitra",
+            "manual_location": "Remote Ward 9, Dolpa",
+        },
     )
     assert res.status_code == 201
     data = res.json()
-    assert data["ai_analysis"]["requires_human_review"] is True
-    assert data["ai_analysis"]["analysis_error"] is not None
+    assert data["processed"] is True
+    assert data["location_accuracy_uncertain"] is True
+    assert data["notified_authorities_count"] == 0
+    assert data["status"] == "pending_review"
 
+    detail = client.get(f"/api/incidents/{data['incident_id']}", headers=headers).json()
+    assert detail["latitude"] is None
+    assert detail["longitude"] is None
+    assert detail["resolved_address"] == "Remote Ward 9, Dolpa"
+    assert detail["ai_error"] is not None
 
-def test_audio_transcription_validation_and_mock(client: TestClient):
-    # Unsupported MIME
-    bad_audio = client.post(
-        "/api/audio/transcribe",
-        files={"audio": ("bad.txt", b"hello", "text/plain")},
+    far_res = client.post(
+        "/api/incidents",
+        json={
+            "description": "Landslide near remote trail",
+            "latitude": 29.95,
+            "longitude": 81.20,
+            "location_accuracy": 30.0,
+        },
     )
-    assert bad_audio.status_code == 400
+    assert far_res.status_code == 201
+    assert far_res.json()["notified_authorities_count"] == 0
+    assert far_res.json()["status"] == "pending_review"
 
-    # Missing API key -> 503 (never fakes transcription)
+
+def test_sms_failure_is_recorded_honestly_without_faking_delivery(client: TestClient):
+    headers = _login_responder(client)
+    failed_sms = SMSResult(
+        success=False,
+        delivery_status="failed",
+        is_simulated=False,
+        error_message="Simulated gateway timeout",
+    )
+
+    with patch("app.services.notification.send_sms", return_value=failed_sms):
+        res = client.post(
+            "/api/incidents",
+            json={
+                "description": "Big fire near Barhabise market",
+                "latitude": 27.7915,
+                "longitude": 85.8812,
+                "location_accuracy": 20.0,
+            },
+        )
+    assert res.status_code == 201
+    body = res.json()
+    assert "failed" in body["notification_summary"].lower()
+
+    notifs = client.get(f"/api/incidents/{body['incident_id']}/notifications", headers=headers).json()
+    sms_rows = [n for n in notifs if n["channel"] == "sms"]
+    assert len(sms_rows) >= 1
+    assert all(n["delivery_status"] == "failed" for n in sms_rows)
+    assert all(n["attempt_count"] == 2 for n in sms_rows)
+
+
+def test_audio_failure_and_mock_transcription(client: TestClient):
+    bad = client.post("/api/audio/transcribe", files={"audio": ("bad.txt", b"abc", "text/plain")})
+    assert bad.status_code == 400
+
     unconfigured = client.post(
         "/api/audio/transcribe",
-        files={"audio": ("voice.webm", b"fake-webm-bytes", "audio/webm")},
+        files={"audio": ("alert.webm", b"webm-bytes", "audio/webm")},
     )
     assert unconfigured.status_code == 503
 
-    # Mocked successful Gemini audio response
-    mock_audio_resp = AudioTranscriptionResponse(
+    mock_audio = AudioTranscriptionResponse(
         detected_language="Nepali",
-        original_transcript="हाम्रो घर नजिक पहिरो गयो। तीन जना मान्छे भित्र छन्।",
-        english_translation="A landslide occurred near our house. Three people are inside.",
-        transcription_confidence=0.91,
+        original_transcript="हाम्रो घर नजिक पहिरो गयो",
+        english_translation="A landslide occurred near our home",
+        transcription_confidence=0.9,
         requires_human_review=True,
-        model_used="gemini-2.5-flash",
         unclear_audio=False,
+        model_used="gemini-2.5-flash",
     )
-    with patch("app.routers.audio.transcribe_audio_with_gemini", return_value=mock_audio_resp):
-        ok_res = client.post(
+    with patch("app.modules.audio_router.transcribe_audio_with_gemini", return_value=mock_audio):
+        ok = client.post(
             "/api/audio/transcribe",
-            files={"audio": ("voice.webm", b"fake-webm-bytes", "audio/webm")},
-            data={"consent_to_store": "false"},
+            files={"audio": ("alert.webm", b"webm-bytes", "audio/webm")},
         )
-    assert ok_res.status_code == 200
-    body = ok_res.json()
-    assert body["detected_language"] == "Nepali"
-    assert body["requires_human_review"] is True
-    assert body["audio_url"] is None
+    assert ok.status_code == 200
+    assert ok.json()["detected_language"] == "Nepali"

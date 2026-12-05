@@ -1,19 +1,28 @@
 import React from "react";
-import { Bot, CheckCircle2, Clock, ShieldCheck, XCircle } from "lucide-react";
 
-const SEVERITY_STYLES: Record<string, string> = {
-  critical: "bg-red-500/15 text-red-500 border-red-500/40",
-  high: "bg-orange-500/15 text-orange-500 border-orange-500/40",
-  medium: "bg-amber-500/15 text-amber-500 border-amber-500/40",
-  low: "bg-emerald-500/15 text-emerald-500 border-emerald-500/40",
+const SEVERITY_CLASSES: Record<string, string> = {
+  critical: "border-red-200 bg-red-50 text-red-700",
+  high: "border-orange-200 bg-orange-50 text-orange-700",
+  medium: "border-amber-200 bg-amber-50 text-amber-800",
+  low: "border-teal-200 bg-teal-50 text-teal-700",
 };
 
-const STATUS_STYLES: Record<string, string> = {
-  pending: "bg-amber-500/15 text-amber-400 border-amber-500/35",
-  verified: "bg-sky-500/15 text-sky-400 border-sky-500/35",
-  assigned: "bg-indigo-500/15 text-indigo-400 border-indigo-500/35",
-  resolved: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35",
-  rejected: "bg-slate-500/20 text-slate-400 border-slate-500/35",
+const STATUS_CLASSES: Record<string, string> = {
+  new: "border-orange-200 bg-orange-50 text-orange-700",
+  pending_review: "border-amber-200 bg-amber-50 text-amber-800",
+  acknowledged: "border-sky-200 bg-sky-50 text-sky-700",
+  investigating: "border-sky-200 bg-sky-50 text-sky-700",
+  responding: "border-teal-200 bg-teal-50 text-teal-700",
+  resolved: "border-emerald-200 bg-emerald-50 text-emerald-700",
+};
+
+const DELIVERY_CLASSES: Record<string, string> = {
+  sent: "border-sky-200 bg-sky-50 text-sky-700",
+  delivered: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  acknowledged: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  simulated_sent: "border-teal-200 bg-teal-50 text-teal-800",
+  failed: "border-red-200 bg-red-50 text-red-700",
+  pending: "border-slate-200 bg-slate-100 text-slate-600",
 };
 
 export function SeverityBadge({
@@ -24,36 +33,51 @@ export function SeverityBadge({
   source?: "ai" | "human";
 }) {
   const key = (severity || "medium").toLowerCase();
-  const style = SEVERITY_STYLES[key] || SEVERITY_STYLES.medium;
+  const cls = SEVERITY_CLASSES[key] || SEVERITY_CLASSES.medium;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${style}`}
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold capitalize ${cls}`}
     >
-      {source === "ai" ? <Bot className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
       <span>{key}</span>
-      <span className="opacity-75">{source === "ai" ? "(AI)" : "(Confirmed)"}</span>
+      <span className="font-normal opacity-75">
+        {source === "ai" ? "(AI)" : "(Confirmed)"}
+      </span>
     </span>
   );
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const key = (status || "pending").toLowerCase();
-  const style = STATUS_STYLES[key] || STATUS_STYLES.pending;
-  const Icon =
-    key === "resolved"
-      ? CheckCircle2
-      : key === "rejected"
-        ? XCircle
-        : key === "verified" || key === "assigned"
-          ? ShieldCheck
-          : Clock;
-
+  const key = (status || "new").toLowerCase();
+  const cls = STATUS_CLASSES[key] || STATUS_CLASSES.new;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${style}`}
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold capitalize ${cls}`}
     >
-      <Icon className="h-3 w-3" />
-      <span>{key}</span>
+      {key.replaceAll("_", " ")}
+    </span>
+  );
+}
+
+export function DeliveryBadge({
+  status,
+  isSimulated,
+}: {
+  status: string;
+  isSimulated?: boolean;
+}) {
+  const key = (status || "pending").toLowerCase();
+  const cls = DELIVERY_CLASSES[key] || DELIVERY_CLASSES.pending;
+  const label =
+    key === "simulated_sent"
+      ? "Simulated sent (Demo)"
+      : isSimulated && key === "acknowledged"
+        ? "Acknowledged (Demo)"
+        : key.replaceAll("_", " ");
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium capitalize ${cls}`}
+    >
+      {label}
     </span>
   );
 }

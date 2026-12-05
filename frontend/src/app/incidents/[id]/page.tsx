@@ -4,575 +4,568 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  AlertTriangle,
+  AlertCircle,
   ArrowLeft,
-  Bot,
   CheckCircle2,
   Loader2,
   MapPin,
-  ShieldCheck,
-  Users,
-  XCircle,
 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
-import { SeverityBadge, StatusBadge } from "@/components/Badges";
+import { PublicHeader } from "@/components/PublicHeader";
+import { DeliveryBadge, SeverityBadge, StatusBadge } from "@/components/Badges";
+import { ResponderMap } from "@/components/ResponderMap";
+import { ResponderLoginGate } from "@/components/ResponderLoginGate";
 import {
-  assignTeamToIncident,
+  acknowledgeIncident,
+  clearSession,
   fetchIncident,
-  fetchTeams,
-  resolveMediaUrl,
+  getStoredSession,
   updateIncidentStatus,
-  verifyIncident,
 } from "@/lib/api";
-import type { Incident, IncidentStatus, ResponseTeam, SeverityLevel } from "@/types";
+import type {
+  AuthSession,
+  DisasterType,
+  Incident,
+  IncidentStatus,
+  SeverityLevel,
+} from "@/types";
 
 export default function IncidentDetailPage() {
   const params = useParams<{ id: string }>();
   const incidentId = params?.id;
 
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [checkedAuth, setCheckedAuth] = useState(false);
+
   const [incident, setIncident] = useState<Incident | null>(null);
-  const [teams, setTeams] = useState<ResponseTeam[]>([]);
   const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const [selectedSeverity, setSelectedSeverity] = useState<SeverityLevel>("high");
-  const [selectedStatus, setSelectedStatus] = useState<IncidentStatus>("verified");
-  const [selectedTeamId, setSelectedTeamId] = useState("");
+  // Editable responder fields
+  const [confirmedSeverity, setConfirmedSeverity] = useState<SeverityLevel>("medium");
+  const [status, setStatus] = useState<IncidentStatus>("new");
+  const [incidentType, setIncidentType] = useState<DisasterType>("other");
+  const [peopleTrapped, setPeopleTrapped] = useState("");
+  const [peopleAffected, setPeopleAffected] = useState("");
+  const [injuriesReported, setInjuriesReported] = useState("");
+  const [roadBlocked, setRoadBlocked] = useState(false);
+  const [responseNotes, setResponseNotes] = useState("");
 
-  const loadData = useCallback(async () => {
-    if (!incidentId) return;
+  useEffect(() => {
+    setSession(getStoredSession());
+    setCheckedAuth(true);
+  }, []);
+
+  const loadIncident = useCallback(async () => {
+    if (!session || !incidentId) return;
     try {
-      const [incData, teamsData] = await Promise.all([
-        fetchIncident(incidentId),
-        fetchTeams(),
-      ]);
-      setIncident(incData);
-      setTeams(teamsData);
-      setSelectedStatus(incData.status);
-      const initialSev = (incData.confirmed_severity ||
-        incData.ai_analysis?.suggested_severity ||
-        "medium") as SeverityLevel;
-      if (["low", "medium", "high", "critical"].includes(initialSev)) {
-        setSelectedSeverity(initialSev);
-      }
-      if (teamsData.length > 0 && !selectedTeamId) {
-        const available = teamsData.find((t) => t.availability_status === "available");
-        setSelectedTeamId((available || teamsData[0]).id);
-      }
+      const data = await fetchIncident(incidentId);
+      setIncident(data);
+      setStatus(data.status);
+      setConfirmedSeverity(
+        ((data.confirmed_severity || data.ai_suggested_severity || "medium") as SeverityLevel)
+      );
+      setIncidentType((data.incident_type as DisasterType) || "other");
+      setPeopleTrapped(data.people_trapped != null ? String(data.people_trapped) : "");
+      setPeopleAffected(data.people_affected != null ? String(data.people_affected) : "");
+      setInjuriesReported(data.injuries_reported != null ? String(data.injuries_reported) : "");
+      setRoadBlocked(Boolean(data.road_blocked));
+      setResponseNotes(data.response_notes || "");
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load incident.");
+      if (!getStoredSession()) setSession(null);
     } finally {
       setLoading(false);
     }
-  }, [incidentId, selectedTeamId]);
+  }, [session, incidentId]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    if (session) loadIncident();
+  }, [session, loadIncident]);
 
-  async function handleVerify(action: "verify" | "reject") {
+  async function handleAcknowledge() {
     if (!incident) return;
-    setActionLoading(true);
-    setFeedback(null);
+    setSaving(true);
     setError(null);
+    setFeedback(null);
     try {
-      const updated = await verifyIncident(incident.id, {
-        action,
-        confirmed_severity: selectedSeverity,
+      const updated = await acknowledgeIncident(incident.id, {
+        confirmed_severity: confirmedSeverity,
+        notes: responseNotes || undefined,
       });
       setIncident(updated);
-      setSelectedStatus(updated.status);
-      setFeedback(
-        action === "verify"
-          ? "Incident verified and human-confirmed severity saved."
-          : "Incident marked as rejected."
-      );
+      setStatus(updated.status);
+      setFeedback("Incident acknowledged.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Verification action failed.");
+      setError(err instanceof Error ? err.message : "Acknowledge failed.");
     } finally {
-      setActionLoading(false);
+      setSaving(false);
     }
   }
 
-  async function handleStatusUpdate(nextStatus?: IncidentStatus) {
+  async function handleQuickStatus(nextStatus: IncidentStatus) {
     if (!incident) return;
-    const target = nextStatus || selectedStatus;
-    setActionLoading(true);
-    setFeedback(null);
+    setSaving(true);
     setError(null);
+    setFeedback(null);
     try {
       const updated = await updateIncidentStatus(incident.id, {
-        status: target,
-        confirmed_severity: selectedSeverity,
+        status: nextStatus,
+        confirmed_severity: confirmedSeverity,
+        response_notes: responseNotes || undefined,
       });
       setIncident(updated);
-      setSelectedStatus(updated.status);
-      setFeedback(`Incident status updated to '${updated.status}'.`);
-      const refreshedTeams = await fetchTeams();
-      setTeams(refreshedTeams);
+      setStatus(updated.status);
+      setFeedback(`Status updated to ${updated.status}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Status update failed.");
+      setError(err instanceof Error ? err.message : "Update failed.");
     } finally {
-      setActionLoading(false);
+      setSaving(false);
     }
   }
 
-  async function handleAssignTeam() {
-    if (!incident || !selectedTeamId) return;
-    setActionLoading(true);
-    setFeedback(null);
+  async function handleSaveCorrections(e: React.FormEvent) {
+    e.preventDefault();
+    if (!incident) return;
+    setSaving(true);
     setError(null);
+    setFeedback(null);
     try {
-      const updated = await assignTeamToIncident(incident.id, selectedTeamId);
+      const updated = await updateIncidentStatus(incident.id, {
+        status,
+        confirmed_severity: confirmedSeverity,
+        incident_type: incidentType,
+        people_trapped: peopleTrapped !== "" ? Number(peopleTrapped) : undefined,
+        people_affected: peopleAffected !== "" ? Number(peopleAffected) : undefined,
+        injuries_reported: injuriesReported !== "" ? Number(injuriesReported) : undefined,
+        road_blocked: roadBlocked,
+        response_notes: responseNotes,
+      });
       setIncident(updated);
-      setSelectedStatus(updated.status);
-      setFeedback("Response team assigned successfully.");
-      const refreshedTeams = await fetchTeams();
-      setTeams(refreshedTeams);
+      setFeedback("Responder corrections and notes saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Team assignment failed.");
+      setError(err instanceof Error ? err.message : "Could not save updates.");
     } finally {
-      setActionLoading(false);
+      setSaving(false);
     }
   }
 
-  const imageUrl = resolveMediaUrl(incident?.image_url);
-  const audioUrl = resolveMediaUrl(incident?.audio_url);
+  if (!checkedAuth) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <PublicHeader mode="responder" />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-slate-50">
+        <PublicHeader mode="responder" />
+        <main className="px-4 py-8">
+          <ResponderLoginGate onAuthenticated={(s) => setSession(s)} />
+        </main>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <Navbar variant="dark" />
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <PublicHeader
+        mode="responder"
+        userEmail={session.user_email}
+        onLogout={() => {
+          clearSession();
+          setSession(null);
+        }}
+      />
 
       <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back to Responder Dashboard
+            Back to Dashboard
           </Link>
           {incident && <StatusBadge status={incident.status} />}
         </div>
 
         {loading ? (
-          <div className="flex items-center gap-2 py-12 text-sm text-slate-400">
+          <div className="flex items-center gap-2 py-12 text-sm text-slate-500">
             <Loader2 className="h-5 w-5 animate-spin" />
-            Loading incident details...
+            Loading incident...
           </div>
         ) : !incident ? (
-          <div className="rounded-xl border border-red-500/40 bg-red-950/40 p-6 text-sm text-red-200">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
             {error || "Incident not found."}
           </div>
         ) : (
           <>
             {error && (
-              <div className="flex items-center gap-2 rounded-xl border border-red-500/40 bg-red-950/60 p-3 text-xs text-red-200">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
+              <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                <AlertCircle className="h-4 w-4 shrink-0" />
                 <span>{error}</span>
               </div>
             )}
             {feedback && (
-              <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 p-3 text-xs text-emerald-200">
+              <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>{feedback}</span>
               </div>
             )}
 
-            {/* Header */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+            {/* Header summary */}
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-semibold uppercase text-slate-300">
+                    <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold uppercase text-slate-700">
                       {incident.incident_type}
                     </span>
                     {incident.is_simulated && (
-                      <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-xs font-semibold text-indigo-300">
-                        Simulated Demo Incident
+                      <span className="rounded bg-teal-50 px-2 py-0.5 text-xs font-semibold text-teal-800">
+                        DEMO INCIDENT
+                      </span>
+                    )}
+                    {incident.corrected_by_human && (
+                      <span className="rounded bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-700">
+                        Human-corrected
                       </span>
                     )}
                   </div>
-                  <h1 className="mt-2 text-2xl font-bold text-white">{incident.title}</h1>
-                  <p className="mt-1 text-xs text-slate-400">
+                  <h1 className="mt-2 text-xl font-bold text-slate-900">
+                    {incident.resolved_address || "Location unconfirmed"}
+                  </h1>
+                  <p className="mt-1 text-xs text-slate-500">
                     ID: <span className="font-mono">{incident.id}</span> &bull; Reported{" "}
-                    {new Date(incident.created_at).toLocaleString()}
+                    {new Date(incident.reported_at).toLocaleString()}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  {incident.ai_analysis && (
-                    <SeverityBadge
-                      severity={incident.ai_analysis.suggested_severity}
-                      source="ai"
-                    />
-                  )}
+                  <SeverityBadge
+                    severity={incident.ai_suggested_severity || "medium"}
+                    source="ai"
+                  />
                   {incident.confirmed_severity && (
                     <SeverityBadge severity={incident.confirmed_severity} source="human" />
                   )}
                 </div>
               </div>
-            </div>
+            </section>
 
             <div className="grid gap-6 lg:grid-cols-3">
-              {/* Left column: Original Citizen Report */}
+              {/* Left 2 columns: Report, AI extraction, Map, Notifications, Agent Logs */}
               <div className="space-y-6 lg:col-span-2">
-                <section className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
-                    Original Citizen Report
+                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Reporter Statement &amp; Translation
                   </h2>
-                  <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-100">
-                    {incident.description}
-                  </p>
 
-                  {(incident.original_transcript || incident.translated_description) && (
-                    <div className="mt-4 grid gap-3 rounded-lg border border-slate-800 bg-slate-950 p-3.5 text-xs sm:grid-cols-2">
-                      <div>
-                        <span className="font-semibold text-slate-400">
-                          Original Voice Transcript ({incident.detected_language || "Auto"})
-                        </span>
-                        <p className="mt-1 text-slate-200">{incident.original_transcript}</p>
-                      </div>
-                      <div>
-                        <span className="font-semibold text-slate-400">English Translation</span>
-                        <p className="mt-1 text-slate-200">{incident.translated_description}</p>
-                      </div>
-                    </div>
-                  )}
+                  <div>
+                    <span className="text-xs font-semibold text-slate-500">
+                      Original Report ({incident.detected_language || "Auto"})
+                    </span>
+                    <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
+                      {incident.original_description}
+                    </p>
+                  </div>
 
-                  {audioUrl && (
-                    <div className="mt-4">
-                      <span className="mb-1 block text-xs font-semibold text-slate-400">
-                        Consented Voice Recording
-                      </span>
-                      <audio controls src={audioUrl} className="h-9 w-full" />
-                    </div>
-                  )}
-
-                  {imageUrl && (
-                    <div className="mt-4">
-                      <span className="mb-1.5 block text-xs font-semibold text-slate-400">
-                        Submitted Photograph
-                      </span>
-                      <img
-                        src={imageUrl}
-                        alt="Citizen submitted incident photograph"
-                        className="max-h-80 w-full rounded-lg border border-slate-800 object-cover"
-                      />
-                    </div>
-                  )}
-
-                  <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4 text-xs sm:grid-cols-3">
+                  {incident.translated_description && (
                     <div>
-                      <span className="text-slate-400">Location</span>
-                      <p className="mt-0.5 font-medium text-white">
-                        {incident.address || "Not provided"}
+                      <span className="text-xs font-semibold text-slate-500">
+                        English Translation
+                      </span>
+                      <p className="mt-1 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-800">
+                        {incident.translated_description}
                       </p>
                     </div>
+                  )}
+
+                  {incident.ai_summary && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-3">
+                      <span className="text-xs font-semibold text-sky-900">
+                        AI-Generated Operational Summary (Preliminary)
+                      </span>
+                      <p className="mt-1 text-sm text-slate-800">{incident.ai_summary}</p>
+                      {incident.ai_confidence !== null && incident.ai_confidence !== undefined && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          AI confidence: {Math.round(incident.ai_confidence * 100)}%
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {incident.ai_error && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      AI fallback notice: {incident.ai_error}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-xs sm:grid-cols-4">
                     <div>
-                      <span className="text-slate-400">GPS Coordinates</span>
-                      <p className="mt-0.5 flex items-center gap-1 font-mono text-white">
-                        <MapPin className="h-3 w-3 text-red-400" />
+                      <span className="text-slate-500">GPS Coordinates</span>
+                      <p className="mt-0.5 flex items-center gap-1 font-mono font-medium text-slate-900">
+                        <MapPin className="h-3 w-3 text-sky-600" />
                         {incident.latitude != null && incident.longitude != null
                           ? `${incident.latitude.toFixed(5)}, ${incident.longitude.toFixed(5)}`
-                          : "Not captured"}
+                          : "Unavailable"}
                       </p>
                     </div>
                     <div>
-                      <span className="text-slate-400">Road Blocked (Reported)</span>
-                      <p className="mt-0.5 font-medium text-white">
-                        {incident.road_blocked ? "Yes" : "No / Unspecified"}
+                      <span className="text-slate-500">Location Accuracy</span>
+                      <p className="mt-0.5 font-medium text-slate-900">
+                        {incident.location_accuracy != null
+                          ? `±${Math.round(incident.location_accuracy)} m`
+                          : "Uncertain"}
                       </p>
                     </div>
                     <div>
-                      <span className="text-slate-400">People Affected (Citizen)</span>
-                      <p className="mt-0.5 font-medium text-white">
-                        {incident.people_affected ?? "Unknown"}
+                      <span className="text-slate-500">People Trapped</span>
+                      <p className="mt-0.5 font-medium text-slate-900">
+                        {incident.people_trapped ?? "Not specified"}
                       </p>
                     </div>
                     <div>
-                      <span className="text-slate-400">People Trapped (Citizen)</span>
-                      <p className="mt-0.5 font-medium text-white">
-                        {incident.people_trapped ?? "Unknown"}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">Requested Assistance</span>
-                      <p className="mt-0.5 font-medium text-white">
-                        {incident.assistance_required.length > 0
-                          ? incident.assistance_required.join(", ")
-                          : "None specified"}
+                      <span className="text-slate-500">Road Blocked</span>
+                      <p className="mt-0.5 font-medium text-slate-900">
+                        {incident.road_blocked ? "Yes" : "No / Unknown"}
                       </p>
                     </div>
                   </div>
                 </section>
 
-                {/* Visually Distinct Gemini AI Assessment */}
-                <section className="rounded-xl border-2 border-indigo-500/40 bg-indigo-950/20 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-indigo-300">
-                      <Bot className="h-4 w-4" />
-                      Gemini AI Assessment (Preliminary &amp; Unverified)
-                    </h2>
-                    {incident.ai_analysis && (
-                      <SeverityBadge
-                        severity={incident.ai_analysis.suggested_severity}
-                        source="ai"
-                      />
-                    )}
-                  </div>
+                <ResponderMap incidents={[incident]} height={260} />
 
-                  {!incident.ai_analysis ? (
-                    <p className="mt-3 text-xs text-slate-400">No AI analysis stored.</p>
+                {/* Notifications & Delivery Status */}
+                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Notified Authorities &amp; Delivery Status
+                  </h2>
+                  {incident.notifications.length === 0 ? (
+                    <p className="mt-2 text-xs text-slate-500">
+                      No automated notifications were sent (awaiting human responder review).
+                    </p>
                   ) : (
-                    <div className="mt-4 space-y-4 text-xs">
-                      {incident.ai_analysis.analysis_error && (
-                        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-amber-200">
-                          <strong>AI Notice:</strong> {incident.ai_analysis.analysis_error}
-                        </div>
-                      )}
-
-                      <div className="rounded-lg bg-slate-950/80 p-3.5">
-                        <span className="font-semibold text-indigo-300">AI Summary</span>
-                        <p className="mt-1 text-sm text-slate-100">
-                          {incident.ai_analysis.summary}
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-slate-400">
-                          <span>
-                            Predicted Type:{" "}
-                            <strong className="text-slate-200">
-                              {incident.ai_analysis.predicted_type}
-                            </strong>
-                          </span>
-                          <span>
-                            Confidence:{" "}
-                            <strong className="text-slate-200">
-                              {Math.round(incident.ai_analysis.confidence * 100)}%
-                            </strong>
-                          </span>
-                          <span>
-                            Model:{" "}
-                            <strong className="text-slate-200">
-                              {incident.ai_analysis.model_name || "configured"}
-                            </strong>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="rounded-lg bg-slate-950/80 p-3.5">
-                          <span className="font-semibold text-indigo-300">
-                            Extracted Structured Signals
-                          </span>
-                          <ul className="mt-2 space-y-1 text-slate-300">
-                            <li>
-                              Extracted Trapped:{" "}
-                              <strong>
-                                {incident.ai_analysis.extracted_information?.people_trapped ??
-                                  "Not stated"}
-                              </strong>
-                            </li>
-                            <li>
-                              Extracted Affected:{" "}
-                              <strong>
-                                {incident.ai_analysis.extracted_information?.people_affected ??
-                                  "Not stated"}
-                              </strong>
-                            </li>
-                            <li>
-                              Road Blocked:{" "}
-                              <strong>
-                                {incident.ai_analysis.extracted_information?.road_blocked === null ||
-                                incident.ai_analysis.extracted_information?.road_blocked ===
-                                  undefined
-                                  ? "Not stated"
-                                  : incident.ai_analysis.extracted_information.road_blocked
-                                    ? "Yes"
-                                    : "No"}
-                              </strong>
-                            </li>
-                            <li>
-                              Extracted Aid:{" "}
-                              <strong>
-                                {(
-                                  incident.ai_analysis.extracted_information?.assistance_required ||
-                                  []
-                                ).join(", ") || "None"}
-                              </strong>
-                            </li>
-                          </ul>
-                        </div>
-
-                        <div className="rounded-lg bg-slate-950/80 p-3.5">
-                          <span className="font-semibold text-amber-300">
-                            Missing Information to Verify
-                          </span>
-                          <ul className="mt-2 list-disc space-y-1 pl-4 text-slate-300">
-                            {incident.ai_analysis.missing_information.length > 0 ? (
-                              incident.ai_analysis.missing_information.map((m, i) => (
-                                <li key={i}>{m}</li>
-                              ))
-                            ) : (
-                              <li>None flagged.</li>
+                    <div className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-200">
+                      {incident.notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        >
+                          <div>
+                            <span className="font-semibold text-slate-900">
+                              {n.authority?.organization_name || n.recipient}
+                            </span>
+                            <div className="text-[11px] text-slate-500">
+                              {n.channel.toUpperCase()} &bull; {n.recipient} &bull; Attempts:{" "}
+                              {n.attempt_count}
+                              {n.provider_message_id ? ` • Ref: ${n.provider_message_id}` : ""}
+                            </div>
+                            {n.error_message && (
+                              <div className="mt-0.5 text-[11px] text-red-600">
+                                {n.error_message}
+                              </div>
                             )}
-                          </ul>
+                          </div>
+                          <DeliveryBadge
+                            status={n.delivery_status}
+                            isSimulated={n.is_simulated}
+                          />
                         </div>
-                      </div>
+                      ))}
                     </div>
                   )}
+                </section>
+
+                {/* Agent Decision & Action Logs */}
+                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Agent Decision &amp; Action Trail
+                  </h2>
+                  <div className="mt-3 space-y-2">
+                    {incident.agent_logs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-semibold text-slate-900">
+                            {log.action_name}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                              log.status === "success"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : log.status === "warning" || log.status === "fallback"
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-slate-200 text-slate-700"
+                            }`}
+                          >
+                            {log.status}
+                          </span>
+                        </div>
+                        {log.output_summary && (
+                          <p className="mt-1 text-slate-700">{log.output_summary}</p>
+                        )}
+                        {log.error_message && (
+                          <p className="mt-1 text-red-700">{log.error_message}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </section>
               </div>
 
-              {/* Right column: Human Operator Assessment & Response Actions */}
+              {/* Right column: Responder Actions */}
               <div className="space-y-6">
-                <section className="rounded-xl border-2 border-emerald-500/40 bg-slate-900 p-5 space-y-4">
-                  <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-emerald-300">
-                    <ShieldCheck className="h-4 w-4" />
-                    Human Operator Verification
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Human-confirmed severity and status are stored independently and are never
-                    overwritten by Gemini.
-                  </p>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-300">
-                      Human-Confirmed Severity
-                    </label>
-                    <select
-                      value={selectedSeverity}
-                      onChange={(e) => setSelectedSeverity(e.target.value as SeverityLevel)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="critical">Critical</option>
-                    </select>
-                  </div>
+                <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                  <h2 className="text-sm font-bold text-slate-900">Responder Actions</h2>
 
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={actionLoading}
-                      onClick={() => handleVerify("verify")}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      disabled={saving}
+                      onClick={handleAcknowledge}
+                      className="col-span-2 rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Verify Incident
+                      Acknowledge Incident
                     </button>
                     <button
                       type="button"
-                      disabled={actionLoading}
-                      onClick={() => handleVerify("reject")}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-500/50 bg-red-950/40 px-3 py-2 text-xs font-semibold text-red-200 hover:bg-red-900/50 disabled:opacity-60"
+                      disabled={saving}
+                      onClick={() => handleQuickStatus("investigating")}
+                      className="rounded-lg border border-slate-300 bg-white py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
                     >
-                      <XCircle className="h-3.5 w-3.5" />
-                      Reject
+                      Investigating
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleQuickStatus("responding")}
+                      className="rounded-lg border border-slate-300 bg-white py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      Responding
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleQuickStatus("resolved")}
+                      className="col-span-2 rounded-lg border border-emerald-300 bg-emerald-50 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      Mark as Resolved
                     </button>
                   </div>
 
-                  <div className="border-t border-slate-800 pt-4 space-y-3">
-                    <label className="block text-xs font-semibold text-slate-300">
-                      Workflow Status
-                    </label>
-                    <div className="flex gap-2">
+                  <form
+                    onSubmit={handleSaveCorrections}
+                    className="space-y-3 border-t border-slate-200 pt-4 text-xs"
+                  >
+                    <h3 className="font-semibold text-slate-800">
+                      Human Assessment &amp; Corrections
+                    </h3>
+
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-600">
+                        Confirmed Severity (Human)
+                      </label>
                       <select
-                        value={selectedStatus}
-                        onChange={(e) => setSelectedStatus(e.target.value as IncidentStatus)}
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                        value={confirmedSeverity}
+                        onChange={(e) => setConfirmedSeverity(e.target.value as SeverityLevel)}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                       >
-                        <option value="pending">Pending</option>
-                        <option value="verified">Verified</option>
-                        <option value="assigned">Assigned</option>
-                        <option value="resolved">Resolved</option>
-                        <option value="rejected">Rejected</option>
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                        <option value="critical">Critical</option>
                       </select>
-                      <button
-                        type="button"
-                        disabled={actionLoading}
-                        onClick={() => handleStatusUpdate()}
-                        className="rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700"
-                      >
-                        Update
-                      </button>
                     </div>
 
-                    {incident.status !== "resolved" && (
-                      <button
-                        type="button"
-                        disabled={actionLoading}
-                        onClick={() => handleStatusUpdate("resolved")}
-                        className="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/10 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-600">
+                        Disaster Type
+                      </label>
+                      <select
+                        value={incidentType}
+                        onChange={(e) => setIncidentType(e.target.value as DisasterType)}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-xs"
                       >
-                        Mark Incident as Resolved
-                      </button>
-                    )}
-                  </div>
-                </section>
+                        <option value="landslide">Landslide</option>
+                        <option value="flood">Flood</option>
+                        <option value="earthquake">Earthquake</option>
+                        <option value="fire">Fire</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </div>
 
-                {/* Rescue Team Assignment */}
-                <section className="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-4">
-                  <h2 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-sky-300">
-                    <Users className="h-4 w-4" />
-                    Response Team Assignment
-                  </h2>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">Trapped</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={peopleTrapped}
+                          onChange={(e) => setPeopleTrapped(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">Affected</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={peopleAffected}
+                          onChange={(e) => setPeopleAffected(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block font-medium text-slate-600">Injuries</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={injuriesReported}
+                          onChange={(e) => setInjuriesReported(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                        />
+                      </div>
+                    </div>
 
-                  <div className="space-y-2">
-                    <select
-                      value={selectedTeamId}
-                      onChange={(e) => setSelectedTeamId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                    >
-                      {teams.map((team) => (
-                        <option key={team.id} value={team.id}>
-                          {team.team_name} ({team.availability_status})
-                        </option>
-                      ))}
-                    </select>
+                    <label className="flex items-center gap-2 font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={roadBlocked}
+                        onChange={(e) => setRoadBlocked(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300"
+                      />
+                      Road blocked
+                    </label>
+
+                    <div>
+                      <label className="mb-1 block font-medium text-slate-600">
+                        Response Notes
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={responseNotes}
+                        onChange={(e) => setResponseNotes(e.target.value)}
+                        placeholder="Add field verification or dispatch notes..."
+                        className="w-full rounded-lg border border-slate-300 p-2 text-xs"
+                      />
+                    </div>
+
                     <button
-                      type="button"
-                      disabled={actionLoading || !selectedTeamId || incident.status === "rejected"}
-                      onClick={handleAssignTeam}
-                      className="w-full rounded-lg bg-sky-600 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
+                      type="submit"
+                      disabled={saving}
+                      className="w-full rounded-lg bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
                     >
-                      Assign Selected Rescue Team
+                      Save Corrections &amp; Notes
                     </button>
-                  </div>
-
-                  <div className="border-t border-slate-800 pt-3">
-                    <span className="text-xs font-semibold text-slate-400">
-                      Assigned Teams ({incident.assignments.length})
-                    </span>
-                    <div className="mt-2 space-y-2">
-                      {incident.assignments.length === 0 ? (
-                        <p className="text-xs text-slate-500">No rescue teams assigned yet.</p>
-                      ) : (
-                        incident.assignments.map((a) => (
-                          <div
-                            key={a.id}
-                            className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-semibold text-white">
-                                {a.team?.team_name || a.team_id}
-                              </span>
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] capitalize text-slate-300">
-                                {a.assignment_status}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 text-[11px] text-slate-400">
-                              {a.team?.team_type} &bull; Assigned{" "}
-                              {new Date(a.assigned_at).toLocaleString()}
-                            </p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
+                  </form>
                 </section>
               </div>
             </div>

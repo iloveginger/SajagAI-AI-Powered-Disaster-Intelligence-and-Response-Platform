@@ -1,4 +1,4 @@
-"""Pydantic schemas for API requests, responses, and Gemini structured outputs."""
+"""Pydantic schemas for Sajag AI Agentic Disaster Response Platform."""
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
@@ -6,191 +6,275 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-IncidentType = Literal["flood", "landslide", "other"]
-AIPredictedType = Literal["flood", "landslide", "other", "uncertain"]
+DisasterType = Literal["flood", "landslide", "earthquake", "fire", "other"]
 SeverityLevel = Literal["low", "medium", "high", "critical"]
-IncidentStatus = Literal["pending", "verified", "assigned", "resolved", "rejected"]
-TeamAvailability = Literal["available", "deployed", "unavailable"]
-AssignmentStatus = Literal["active", "completed", "cancelled"]
+IncidentStatus = Literal[
+    "new",
+    "pending_review",
+    "acknowledged",
+    "investigating",
+    "responding",
+    "resolved",
+]
+DeliveryStatus = Literal[
+    "pending",
+    "sent",
+    "delivered",
+    "failed",
+    "simulated_sent",
+    "acknowledged",
+]
 
 
 class GeminiIncidentAnalysisPayload(BaseModel):
-    """Structured JSON schema expected from Gemini multimodal analysis."""
+    """Structured JSON returned by Gemini report analysis."""
 
-    incident_type: AIPredictedType = "uncertain"
-    suggested_severity: SeverityLevel = "medium"
+    detected_language: str = "unknown"
+    english_translation: str = ""
+    incident_type: DisasterType = "other"
+    urgency: SeverityLevel = "medium"
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     summary: str = Field(..., min_length=1)
     people_affected: Optional[int] = Field(default=None, ge=0)
     people_trapped: Optional[int] = Field(default=None, ge=0)
+    injuries_reported: Optional[int] = Field(default=None, ge=0)
     road_blocked: Optional[bool] = None
     assistance_required: List[str] = Field(default_factory=list)
-    visual_observations: List[str] = Field(default_factory=list)
-    reported_facts: List[str] = Field(default_factory=list)
+    reported_claims: List[str] = Field(default_factory=list)
     missing_information: List[str] = Field(default_factory=list)
-    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
-    requires_human_review: bool = True
 
-    @field_validator("requires_human_review", mode="before")
+    @field_validator("incident_type", mode="before")
     @classmethod
-    def enforce_human_review(cls, _value: Any) -> bool:
-        # AI safety rule: all AI-generated assessments must require human review.
-        return True
+    def normalize_incident_type(cls, value: Any) -> str:
+        val = str(value or "other").strip().lower()
+        return val if val in {"flood", "landslide", "earthquake", "fire", "other"} else "other"
+
+    @field_validator("urgency", mode="before")
+    @classmethod
+    def normalize_urgency(cls, value: Any) -> str:
+        val = str(value or "medium").strip().lower()
+        return val if val in {"low", "medium", "high", "critical"} else "medium"
 
 
 class AudioTranscriptionResponse(BaseModel):
-    """Structured response for voice transcription & translation."""
-
     detected_language: str
     original_transcript: str
     english_translation: str
     transcription_confidence: float = Field(ge=0.0, le=1.0)
     requires_human_review: bool = True
-    audio_url: Optional[str] = None
-    model_used: Optional[str] = None
     unclear_audio: bool = False
+    model_used: Optional[str] = None
     warning: Optional[str] = None
 
 
-class AIAnalysisOut(BaseModel):
+class LocationValidationResult(BaseModel):
+    valid: bool
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    location_accuracy: Optional[float] = None
+    resolved_address: Optional[str] = None
+    accuracy_uncertain: bool = True
+    status_label: str = "Location unavailable"
+    note: Optional[str] = None
+
+
+class AuthorityOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    incident_id: UUID
-    predicted_type: str
-    suggested_severity: str
-    summary: str
-    confidence: float
-    extracted_information: Dict[str, Any]
-    missing_information: List[str]
-    requires_human_review: bool
-    model_name: Optional[str] = None
-    analysis_error: Optional[str] = None
-    created_at: datetime
-
-
-class TeamSummaryOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    team_name: str
-    team_type: str
+    organization_name: str
+    organization_type: str
+    phone_number: str
+    sms_enabled: bool
+    email: Optional[str] = None
+    latitude: float
+    longitude: float
+    service_area: str
+    service_radius_km: float
+    supported_incident_types: List[str]
     availability_status: str
+    is_verified: bool
+    is_active: bool
+    last_verified_at: Optional[datetime] = None
+    is_demo: bool
     created_at: datetime
 
 
-class AssignmentOut(BaseModel):
+class NearbyAuthorityOut(BaseModel):
+    authority: AuthorityOut
+    distance_km: float
+    relevance_score: float
+    selection_reason: str
+
+
+class AuthorityCreateRequest(BaseModel):
+    organization_name: str = Field(..., min_length=2, max_length=180)
+    organization_type: str = Field(..., min_length=2, max_length=64)
+    phone_number: str = Field(..., min_length=5, max_length=40)
+    sms_enabled: bool = True
+    email: Optional[str] = None
+    latitude: float = Field(..., ge=-90.0, le=90.0)
+    longitude: float = Field(..., ge=-180.0, le=180.0)
+    service_area: str = Field(..., min_length=2, max_length=200)
+    service_radius_km: float = Field(default=50.0, gt=0, le=500)
+    supported_incident_types: List[str] = Field(default_factory=list)
+    availability_status: Literal["available", "busy", "unavailable"] = "available"
+    is_verified: bool = True
+    is_demo: bool = False
+
+
+class NotificationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     incident_id: UUID
-    team_id: UUID
+    authority_id: Optional[UUID] = None
+    channel: str
+    recipient: str
+    message: str
+    provider_message_id: Optional[str] = None
+    delivery_status: str
+    is_simulated: bool
+    attempt_count: int
+    sent_at: Optional[datetime] = None
+    delivered_at: Optional[datetime] = None
+    error_message: Optional[str] = None
+    authority: Optional[AuthorityOut] = None
+
+
+class IncidentAssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    incident_id: UUID
+    authority_id: UUID
     assigned_at: datetime
+    acknowledged_at: Optional[datetime] = None
     assignment_status: str
-    team: Optional[TeamSummaryOut] = None
+    authority: Optional[AuthorityOut] = None
+
+
+class AgentActionLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    incident_id: UUID
+    action_name: str
+    input_summary: Optional[str] = None
+    output_summary: Optional[str] = None
+    status: str
+    error_message: Optional[str] = None
+    created_at: datetime
+
+
+class IncidentCreateRequest(BaseModel):
+    description: str = Field(..., min_length=3, max_length=4000)
+    original_transcript: Optional[str] = None
+    translated_description: Optional[str] = None
+    detected_language: Optional[str] = None
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    location_accuracy: Optional[float] = Field(default=None, ge=0.0)
+    manual_location: Optional[str] = Field(default=None, max_length=400)
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+    is_simulated: bool = False
 
 
 class IncidentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    title: str
-    description: str
-    original_transcript: Optional[str] = None
-    translated_description: Optional[str] = None
-    detected_language: Optional[str] = None
-    audio_url: Optional[str] = None
     incident_type: str
+    original_description: str
+    translated_description: Optional[str] = None
+    original_transcript: Optional[str] = None
+    detected_language: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    address: Optional[str] = None
+    location_accuracy: Optional[float] = None
+    resolved_address: Optional[str] = None
     people_affected: Optional[int] = None
     people_trapped: Optional[int] = None
+    injuries_reported: Optional[int] = None
     road_blocked: bool
     assistance_required: List[str]
-    image_url: Optional[str] = None
-    status: str
+    ai_summary: Optional[str] = None
+    ai_suggested_severity: Optional[str] = None
     confirmed_severity: Optional[str] = None
-    is_simulated: bool = False
-    reported_by: Optional[UUID] = None
+    ai_confidence: Optional[float] = None
+    ai_error: Optional[str] = None
+    status: str
+    is_simulated: bool
+    response_notes: Optional[str] = None
+    corrected_by_human: bool
+    reported_at: datetime
     created_at: datetime
     updated_at: datetime
-    ai_analysis: Optional[AIAnalysisOut] = None
-    assignments: List[AssignmentOut] = Field(default_factory=list)
+    notifications: List[NotificationOut] = Field(default_factory=list)
+    assignments: List[IncidentAssignmentOut] = Field(default_factory=list)
+    agent_logs: List[AgentActionLogOut] = Field(default_factory=list)
 
 
-class VerifyIncidentRequest(BaseModel):
-    action: Literal["verify", "reject"]
+class ReporterSubmissionResponse(BaseModel):
+    """Minimal, clear confirmation returned to the citizen reporter."""
+
+    incident_id: UUID
+    message: str
+    processed: bool
+    incident_type: str
+    detected_location: str
+    location_accuracy_uncertain: bool
+    notification_summary: str
+    notified_authorities_count: int
+    delivery_states: List[Dict[str, Any]]
+    status: str
+    reported_at: datetime
+
+
+class AcknowledgeRequest(BaseModel):
+    authority_id: Optional[UUID] = None
     confirmed_severity: Optional[SeverityLevel] = None
     notes: Optional[str] = None
 
 
-class UpdateStatusRequest(BaseModel):
-    status: IncidentStatus
+class UpdateIncidentRequest(BaseModel):
+    status: Optional[IncidentStatus] = None
     confirmed_severity: Optional[SeverityLevel] = None
-
-
-class AssignTeamRequest(BaseModel):
-    team_id: UUID
-
-
-class TeamCreateRequest(BaseModel):
-    team_name: str = Field(..., min_length=2, max_length=120)
-    team_type: str = Field(..., min_length=2, max_length=64)
-    availability_status: TeamAvailability = "available"
-
-
-class TeamIncidentBrief(BaseModel):
-    id: UUID
-    title: str
-    status: str
-    confirmed_severity: Optional[str] = None
-    address: Optional[str] = None
-    incident_type: str
-
-
-class TeamOut(BaseModel):
-    id: UUID
-    team_name: str
-    team_type: str
-    availability_status: str
-    created_at: datetime
-    assigned_incidents: List[TeamIncidentBrief] = Field(default_factory=list)
+    incident_type: Optional[DisasterType] = None
+    people_affected: Optional[int] = Field(default=None, ge=0)
+    people_trapped: Optional[int] = Field(default=None, ge=0)
+    injuries_reported: Optional[int] = Field(default=None, ge=0)
+    road_blocked: Optional[bool] = None
+    response_notes: Optional[str] = None
 
 
 class DashboardStatsOut(BaseModel):
-    total_incidents: int
-    pending_verification: int
-    verified_incidents: int
-    critical_ai_suggested: int
-    assigned_incidents: int
+    total_active_incidents: int
+    new_incidents: int
+    critical_incidents: int
+    awaiting_acknowledgement: int
     resolved_incidents: int
-    rejected_incidents: int
-    flood_incidents: int
-    landslide_incidents: int
-    other_incidents: int
-    reported_road_blockages: int
-    reported_trapped_people: int
-    reported_affected_people: int
-    requested_assistance_counts: Dict[str, int]
+    total_notifications_sent: int
+    simulated_notifications: int
+    failed_notifications: int
 
 
-class SituationReportAIContent(BaseModel):
-    """Structured AI narrative generated from real database aggregates."""
-
-    situation_overview: str
-    important_incidents_requiring_review: List[str] = Field(default_factory=list)
-    resource_shortages_mentioned: List[str] = Field(default_factory=list)
-    suggested_operator_actions: List[str] = Field(default_factory=list)
-
-
-class SituationReportOut(BaseModel):
+class SituationSummaryOut(BaseModel):
     generated_at: datetime
+    summary: str
     ai_assisted: bool = True
-    unverified_notice: str = (
-        "AI-assisted and unverified operational summary. "
-        "Numerical metrics come from the database; all recommendations require human operator review."
-    )
     model_used: Optional[str] = None
-    ai_error: Optional[str] = None
-    stats: DashboardStatsOut
-    report: SituationReportAIContent
+    error: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user_name: str
+    user_email: str
+    role: str

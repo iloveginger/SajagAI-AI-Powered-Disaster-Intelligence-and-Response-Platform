@@ -1,75 +1,44 @@
-# SAJAG AI — AI-Powered Disaster Intelligence and Response Platform
+# SAJAG AI — Agentic Disaster Response Platform
 
-> **See the danger. Understand the emergency. Coordinate the response.**
+**Sajag AI** is an automated emergency reporting and response coordination platform for Nepal.
 
-Sajag AI is a full-stack flood and landslide disaster reporting, triage, and emergency response coordination MVP built for Nepal during Google DevFest.
-
-> **Disclaimer:** Sajag AI is an AI-assisted decision-support tool, **not** an official emergency authority. All AI-generated assessments are unverified recommendations that require human operator review. In real emergencies in Nepal, contact Nepal Police (`100`), Armed Police Force (`1114`), or NEOC (`1149`).
+> **A person reports a disaster. The system understands the emergency, detects their location, identifies the nearest relevant authorities, and automatically notifies them.**
 
 ---
 
-## Architecture
+## Architecture & Agentic Workflow
 
-- **Frontend (`frontend/`)**: Next.js (App Router), TypeScript, Tailwind CSS, Lucide React, Google Maps JS API with automatic Leaflet/OpenStreetMap fallback.
-- **Backend (`backend/`)**: Python, FastAPI, SQLAlchemy, Pydantic, `google-genai` SDK.
-- **Database**: PostgreSQL primary (`DATABASE_URL=postgresql+psycopg://...`), with automatic SQLite fallback (`sqlite:///./sajag_local.db`) for zero-blocker local development.
-- **AI**: Google Gemini Flash (`GEMINI_MODEL`, default `gemini-2.5-flash`) for:
-  - Multimodal text + image incident analysis (English, Nepali Devanagari, Romanized Nepali, mixed)
-  - Optional voice-to-text transcription and English translation (`POST /api/audio/transcribe`)
-  - Database-grounded operational situation briefings (`POST /api/dashboard/situation-report`)
+1. **Simple Citizen Intake (`/`)**: Reporter describes the emergency by text or voice (Nepali, Romanized Nepali, or English), grants browser location access, and presses **Send Emergency Alert**.
+2. **Controlled Backend Agent (`app/agents/disaster_response_agent.py`)**:
+   - `validate_location`: Validates browser GPS coordinates and accuracy (or manual location fallback without inventing coordinates).
+   - `analyze_report`: Calls Gemini (`google-genai`) to detect language, translate to English while preserving original text, classify disaster type (`flood`, `landslide`, `earthquake`, `fire`, `other`), extract trapped/affected/injured/road-blockage signals, and estimate preliminary urgency. Preserves the original report even if Gemini fails.
+   - `create_incident`: Persists the incident in PostgreSQL (with SQLite fallback for isolated tests), using idempotency keys and duplicate detection to avoid duplicate alerts.
+   - `find_nearest_authorities`: Matches verified, active organizations by incident type, role suitability, service radius, availability, and Haversine distance.
+   - `notify_authorities`: Sends SMS via the configured provider (`demo` or `twilio`) with email/dashboard fallback and retry-safe audit logging in `notifications` and `agent_action_logs`.
+3. **Responder Portal (`/dashboard`, `/incidents/[id]`, `/authorities`)**: Protected by responder bearer authentication (`POST /api/auth/login`), showing live incidents, Leaflet/OpenStreetMap map, notification delivery states, agent decision logs, human corrections, and acknowledgement actions.
 
 ---
 
-## Local Setup
+## Quick Start
 
-### 1. Backend Setup
+### 1. Backend
 
 ```powershell
 cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-copy .env.example .env
-```
-
-Edit `backend/.env`:
-- Set `GEMINI_API_KEY=<your-google-gemini-api-key>`
-- Set `GEMINI_MODEL=gemini-2.5-flash` (or any Flash model enabled for your key)
-- Set `DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/sajag_ai` (or keep `sqlite:///./sajag_local.db` for local fallback)
-
-Start the backend:
-
-```powershell
 .\.venv\Scripts\uvicorn.exe app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Optional: seed simulated demo incidents (clearly labeled `[SIMULATED DEMO]`):
+Run automated tests:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\seed_demo.py
-```
-
-Run automated backend tests:
-
-```powershell
+cd backend
 .\.venv\Scripts\python.exe -m pytest tests -v
 ```
 
-### 2. Frontend Setup
+### 2. Frontend
 
 ```powershell
 cd frontend
-npm install
-copy .env.example .env.local
-```
-
-Edit `frontend/.env.local`:
-- `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000`
-- `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=` (optional; if omitted or unavailable, Leaflet/OpenStreetMap activates automatically)
-
-Start the frontend:
-
-```powershell
 npm run dev
 ```
 
@@ -77,16 +46,9 @@ Open `http://localhost:3000`.
 
 ---
 
-## API Endpoints
+## Configuration
 
-- `GET /api/health` — Backend, DB backend, and Gemini configuration status
-- `POST /api/incidents` — Multipart incident submission (text + optional image) + Gemini analysis
-- `GET /api/incidents` — List/filter incidents (`incident_type`, `severity`, `status`, `search`)
-- `GET /api/incidents/{id}` — Incident details + AI analysis + assignments
-- `PATCH /api/incidents/{id}/verify` — Verify or reject an incident and set human-confirmed severity
-- `PATCH /api/incidents/{id}/status` — Update workflow status (`pending`, `verified`, `assigned`, `resolved`, `rejected`)
-- `POST /api/incidents/{id}/assign` — Assign a response team
-- `GET /api/teams` & `POST /api/teams` — List and create response teams
-- `GET /api/dashboard/stats` — Real database statistics
-- `POST /api/dashboard/situation-report` — Database-grounded Gemini situation report
-- `POST /api/audio/transcribe` — Voice speech-to-text + translation via Gemini audio input
+- **Gemini**: Set `GEMINI_API_KEY` and `GEMINI_MODEL` (e.g., `gemini-2.5-flash`) in `backend/.env`.
+- **PostgreSQL**: Set `DATABASE_URL=postgresql+psycopg://user:password@localhost:5432/sajag_ai` in `backend/.env` (URL-encode special password characters like `@` as `%40`).
+- **SMS**: Keep `SMS_PROVIDER=demo` and `DEMO_MODE=true` for simulated alerts, or configure `SMS_PROVIDER=twilio`, `SMS_API_KEY`, `SMS_API_SECRET`, `SMS_SENDER_ID`, and `DEMO_TEST_PHONE`.
+- **Verified Authorities**: Seeded demo records are clearly marked `[DEMO DATA]` with fictional `+977-9800000xxx` test numbers. Real verified Nepalese organizations can be added via `/authorities` (`POST /api/authorities`).

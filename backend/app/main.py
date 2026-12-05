@@ -1,15 +1,22 @@
-"""FastAPI entry point for Sajag AI backend."""
+"""FastAPI entry point for Sajag AI Agentic Disaster Response Platform."""
 
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
-from app.routers import audio, dashboard, incidents, teams
-from app.seed import ensure_default_teams
+from app.database import SessionLocal, engine
+from app.migrations import run_migrations
+from app.modules import (
+    auth_router,
+    authorities_router,
+    audio_router,
+    dashboard_router,
+    incidents_router,
+    notifications_router,
+)
+from app.seed import seed_demo_data
 from app.services.gemini import is_gemini_configured
 
 settings = get_settings()
@@ -17,19 +24,18 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    settings.upload_path.mkdir(parents=True, exist_ok=True)
+    run_migrations(engine)
     db = SessionLocal()
     try:
-        ensure_default_teams(db)
+        seed_demo_data(db)
     finally:
         db.close()
     yield
 
 
 app = FastAPI(
-    title="Sajag AI API",
-    description="AI-Powered Flood and Landslide Disaster Intelligence & Response Platform for Nepal",
+    title="Sajag AI — Agentic Disaster Response API",
+    description="Automated multilingual emergency intake, location validation, authority matching, and notification coordination for Nepal.",
     version=settings.app_version,
     lifespan=lifespan,
 )
@@ -42,12 +48,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")
-
-app.include_router(incidents.router)
-app.include_router(teams.router)
-app.include_router(dashboard.router)
-app.include_router(audio.router)
+app.include_router(auth_router.router)
+app.include_router(incidents_router.router)
+app.include_router(authorities_router.router)
+app.include_router(notifications_router.router)
+app.include_router(dashboard_router.router)
+app.include_router(audio_router.router)
 
 
 @app.get("/api/health", tags=["Health"])
@@ -56,7 +62,10 @@ def health_check():
     return {
         "status": "ok",
         "service": settings.app_name,
+        "version": settings.app_version,
         "database_backend": db_backend,
         "gemini_configured": is_gemini_configured(),
         "gemini_model": settings.gemini_model,
+        "sms_provider": settings.sms_provider,
+        "demo_mode": settings.demo_mode,
     }

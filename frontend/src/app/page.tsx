@@ -1,192 +1,378 @@
-import Link from "next/link";
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowRight,
-  Bot,
+  AlertCircle,
   CheckCircle2,
-  Languages,
-  LayoutDashboard,
+  Loader2,
   MapPin,
-  Mic,
-  ShieldAlert,
-  Users,
+  Send,
 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { PublicHeader } from "@/components/PublicHeader";
+import { VoiceRecorder } from "@/components/VoiceRecorder";
+import { LocationPinPicker } from "@/components/LocationPinPicker";
+import { DeliveryBadge } from "@/components/Badges";
+import { submitEmergencyAlert } from "@/lib/api";
+import type { ReporterSubmissionResponse } from "@/types";
 
-export default function LandingPage() {
+type LocationState = "detecting" | "detected" | "unavailable";
+
+export default function HomePage() {
+  const [description, setDescription] = useState("");
+  const [originalTranscript, setOriginalTranscript] = useState("");
+  const [translatedDescription, setTranslatedDescription] = useState("");
+  const [detectedLanguage, setDetectedLanguage] = useState("");
+
+  // Location state
+  const [locState, setLocState] = useState<LocationState>("detecting");
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [manualLocation, setManualLocation] = useState("");
+  const [showPinPicker, setShowPinPicker] = useState(false);
+
+  // Submission state
+  const [isSimulated, setIsSimulated] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `${Date.now()}`
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<ReporterSubmissionResponse | null>(null);
+
+  const requestLocation = useCallback(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setLocState("unavailable");
+      return;
+    }
+    setLocState("detecting");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude);
+        setLongitude(pos.coords.longitude);
+        setAccuracy(pos.coords.accuracy);
+        setLocState("detected");
+      },
+      () => {
+        setLocState("unavailable");
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    requestLocation();
+  }, [requestLocation]);
+
+  function resetForm() {
+    setDescription("");
+    setOriginalTranscript("");
+    setTranslatedDescription("");
+    setDetectedLanguage("");
+    setManualLocation("");
+    setShowPinPicker(false);
+    setIsSimulated(false);
+    setError(null);
+    setConfirmation(null);
+    setIdempotencyKey(
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}`
+    );
+  }
+
+  function loadSindhupalchokDemo() {
+    setDescription(
+      "Hamro ghar najik pahiro gayo. Tin jana manche bhitra chan. Bato pani banda cha. Hamilai chito uddhar chahiyo."
+    );
+    setLatitude(27.7915);
+    setLongitude(85.8812);
+    setAccuracy(25);
+    setLocState("detected");
+    setManualLocation("Barhabise, Sindhupalchok");
+    setIsSimulated(true);
+    setError(null);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+
+    if (!description.trim()) {
+      setError("Please describe what is happening in Nepali or English before sending.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const response = await submitEmergencyAlert({
+        description: description.trim(),
+        original_transcript: originalTranscript || undefined,
+        translated_description: translatedDescription || undefined,
+        detected_language: detectedLanguage || undefined,
+        latitude,
+        longitude,
+        location_accuracy: accuracy,
+        manual_location: manualLocation.trim() || undefined,
+        idempotency_key: idempotencyKey,
+        is_simulated: isSimulated,
+      });
+      setConfirmation(response);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not send emergency alert. Please try again or call 100 / 1114."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <Navbar variant="light" />
+    <div className="min-h-screen bg-stone-50 text-slate-900">
+      <PublicHeader mode="reporter" />
 
-      <main>
-        {/* Hero Section */}
-        <section className="relative overflow-hidden border-b border-slate-200 bg-gradient-to-b from-slate-950 via-slate-900 to-slate-900 text-white">
-          <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24">
-            <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-300">
-                <ShieldAlert className="h-3.5 w-3.5" />
-                Nepal Flood &amp; Landslide Intelligence Platform
-              </div>
-              <h1 className="mt-5 text-4xl font-extrabold tracking-tight sm:text-5xl">
-                SAJAG AI
-              </h1>
-              <p className="mt-3 text-xl font-medium text-sky-300 sm:text-2xl">
-                See the danger. Understand the emergency. Coordinate the response.
-              </p>
-              <p className="mt-5 text-base leading-relaxed text-slate-300 sm:text-lg">
-                Sajag AI connects citizens in flood- and landslide-prone regions of Nepal with
-                emergency responders. Submit reports in Nepali or English by text or voice with
-                photos and GPS coordinates—Gemini AI extracts structured triage intelligence so
-                human operators can verify faster and coordinate rescue teams.
-              </p>
+      <main className="mx-auto max-w-2xl px-4 py-8 sm:px-6 sm:py-12">
+        {confirmation ? (
+          <section className="rounded-xl border border-emerald-200 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-7 w-7 shrink-0 text-emerald-600" />
+              <div className="min-w-0 flex-1">
+                <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+                  {confirmation.message}
+                </h1>
+                <p className="mt-1 text-sm text-slate-600">
+                  {confirmation.notification_summary}
+                </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <Link
-                  href="/report"
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-red-600/25 transition hover:bg-red-700"
-                >
-                  <AlertTriangle className="h-4 w-4" />
-                  Report Emergency
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link
-                  href="/dashboard"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-600 bg-slate-800/80 px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800"
-                >
-                  <LayoutDashboard className="h-4 w-4 text-sky-400" />
-                  Emergency Dashboard
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Disclaimer Banner */}
-        <section className="border-b border-amber-200 bg-amber-50">
-          <div className="mx-auto flex max-w-7xl items-start gap-3 px-4 py-4 text-sm text-amber-950 sm:px-6">
-            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-            <p>
-              <strong>Assistance Tool Disclaimer:</strong> Sajag AI is an AI-assisted disaster
-              reporting and decision-support tool, <strong>not</strong> an official government
-              emergency authority. All AI assessments require human operator verification before
-              action. In a life-threatening emergency in Nepal, always contact official emergency
-              services directly (Nepal Police: <strong>100</strong>, Armed Police Force:{" "}
-              <strong>1114</strong>, National Emergency Operation Center: <strong>1149</strong>).
-            </p>
-          </div>
-        </section>
-
-        {/* How It Works */}
-        <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6">
-          <div className="max-w-2xl">
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              How Sajag AI Works
-            </h2>
-            <p className="mt-2 text-slate-600">
-              End-to-end citizen-to-responder coordination built for real-world Nepali terrain and
-              multilingual reporting.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            {[
-              {
-                step: "01",
-                title: "Citizen Submits Report",
-                desc: "Describe a flood or landslide in Nepali or English—typed or spoken—along with an optional photo and GPS coordinates.",
-              },
-              {
-                step: "02",
-                title: "Gemini Multimodal Triage",
-                desc: "Gemini analyzes the text and image together to extract trapped counts, road blockages, needed aid, and missing details.",
-              },
-              {
-                step: "03",
-                title: "Human Verification",
-                desc: "Responders inspect AI insights alongside the original report and photograph, verify accuracy, and confirm severity.",
-              },
-              {
-                step: "04",
-                title: "Team Dispatch & Briefings",
-                desc: "Operators assign rescue teams to verified incidents and generate AI-assisted situation reports from live database records.",
-              },
-            ].map((item) => (
-              <div
-                key={item.step}
-                className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-              >
-                <span className="inline-block rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white">
-                  Step {item.step}
-                </span>
-                <h3 className="mt-4 text-lg font-semibold text-slate-900">{item.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">{item.desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Features */}
-        <section className="border-t border-slate-200 bg-white py-16">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6">
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              Core Capabilities
-            </h2>
-            <div className="mt-10 grid gap-6 md:grid-cols-3">
-              {[
-                {
-                  icon: Languages,
-                  title: "Nepali & English Support",
-                  desc: "Understands Devanagari Nepali, Romanized Nepali, English, and mixed Nepali-English while preserving original citizen text.",
-                },
-                {
-                  icon: Mic,
-                  title: "Voice Reporting & Review",
-                  desc: "Optional microphone recording with Gemini speech-to-text, English translation, and citizen transcript confirmation.",
-                },
-                {
-                  icon: Bot,
-                  title: "Safety-First Gemini AI",
-                  desc: "Never fabricates casualties or coordinates, separates observations from reported facts, and always requires human review.",
-                },
-                {
-                  icon: MapPin,
-                  title: "Interactive Nepal Map",
-                  desc: "Live severity-coded incident pins centered on Nepal with Google Maps JS API and automatic OpenStreetMap fallback.",
-                },
-                {
-                  icon: CheckCircle2,
-                  title: "Distinct AI vs. Human Review",
-                  desc: "Operators can verify, reject, override severity, update incident status, and track missing information clearly.",
-                },
-                {
-                  icon: Users,
-                  title: "Rescue Team Coordination",
-                  desc: "Manage search & rescue, medical, flood boat, and road-clearance units with live deployment tracking.",
-                },
-              ].map((feat) => {
-                const Icon = feat.icon;
-                return (
-                  <div
-                    key={feat.title}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6"
-                  >
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <h3 className="mt-4 text-base font-semibold text-slate-900">{feat.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{feat.desc}</p>
+                <dl className="mt-6 grid gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Reference Number</dt>
+                    <dd className="mt-0.5 break-all font-mono text-xs font-semibold text-slate-900">
+                      {confirmation.incident_id}
+                    </dd>
                   </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-      </main>
+                  <div>
+                    <dt className="text-xs font-medium text-slate-500">Status</dt>
+                    <dd className="mt-0.5 font-semibold capitalize text-emerald-700">
+                      {confirmation.processed ? "Processed" : "Pending"} &bull;{" "}
+                      {confirmation.status.replaceAll("_", " ")}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-medium text-slate-500">Detected Location</dt>
+                    <dd className="mt-0.5 text-slate-900">
+                      {confirmation.detected_location}
+                      {confirmation.location_accuracy_uncertain && (
+                        <span className="ml-2 text-xs text-amber-700">
+                          (Approximate location)
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
 
-      <footer className="border-t border-slate-200 bg-slate-100 py-8 text-center text-xs text-slate-600">
-        SAJAG AI — Google DevFest MVP &bull; Decision-support assistance tool, not an official
-        emergency authority.
-      </footer>
+                {confirmation.delivery_states.length > 0 && (
+                  <div className="mt-5">
+                    <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Response Units Notified ({confirmation.notified_authorities_count})
+                    </h2>
+                    <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+                      {confirmation.delivery_states.map((item, idx) => (
+                        <li
+                          key={idx}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
+                        >
+                          <div>
+                            <span className="font-semibold text-slate-900">
+                              {item.organization_name}
+                            </span>
+                            <span className="ml-2 uppercase text-slate-500">
+                              ({item.channel})
+                            </span>
+                          </div>
+                          <DeliveryBadge
+                            status={item.delivery_status}
+                            isSimulated={item.is_simulated}
+                          />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+                  <p className="text-xs text-slate-500">
+                    For immediate official dispatch in Nepal, call <strong>100</strong> (Police)
+                    or <strong>1114</strong> (APF).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    Send another report
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section className="rounded-xl border border-stone-200 bg-white p-6 shadow-sm sm:p-8">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              Report an Emergency
+            </h1>
+            <p className="mt-1.5 text-base text-slate-600">
+              Tell us what happened. We&apos;ll help notify the right people.
+            </p>
+
+            <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+              <div>
+                <textarea
+                  rows={5}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe what is happening..."
+                  aria-label="Describe what is happening"
+                  className="w-full rounded-lg border border-slate-300 bg-white p-4 text-base text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-600/20"
+                />
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Write in Nepali, Romanized Nepali, or English. We detect the type and translate
+                  automatically.
+                </p>
+              </div>
+
+              <VoiceRecorder
+                onConfirmTranscript={(data) => {
+                  setDescription(data.description);
+                  setOriginalTranscript(data.originalTranscript);
+                  setTranslatedDescription(data.englishTranslation);
+                  setDetectedLanguage(data.detectedLanguage);
+                }}
+              />
+
+              {/* Location status indicator */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm">
+                    <MapPin
+                      className={`h-4 w-4 ${
+                        locState === "detected"
+                          ? "text-teal-600"
+                          : locState === "detecting"
+                            ? "text-sky-600"
+                            : "text-amber-600"
+                      }`}
+                    />
+                    {locState === "detecting" && (
+                      <span className="font-medium text-sky-800">Getting your location...</span>
+                    )}
+                    {locState === "detected" && (
+                      <span className="font-medium text-teal-800">
+                        Location detected
+                        {accuracy ? ` (±${Math.round(accuracy)}m)` : ""}
+                      </span>
+                    )}
+                    {locState === "unavailable" && (
+                      <span className="font-medium text-amber-800">Location unavailable</span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={requestLocation}
+                      className="text-xs font-medium text-sky-700 hover:underline"
+                    >
+                      Refresh GPS
+                    </button>
+                    {locState === "unavailable" && (
+                      <button
+                        type="button"
+                        onClick={() => setShowPinPicker((v) => !v)}
+                        className="text-xs font-medium text-slate-700 hover:underline"
+                      >
+                        {showPinPicker ? "Hide map" : "Pick on map"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {locState === "unavailable" && (
+                  <div className="mt-3 space-y-3">
+                    <input
+                      type="text"
+                      value={manualLocation}
+                      onChange={(e) => setManualLocation(e.target.value)}
+                      placeholder="Where are you? (e.g., Barhabise Bazaar, Sindhupalchok)"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+                    />
+                    {showPinPicker && (
+                      <LocationPinPicker
+                        latitude={latitude}
+                        longitude={longitude}
+                        onSelect={(lat, lng) => {
+                          setLatitude(lat);
+                          setLongitude(lng);
+                          setAccuracy(500);
+                          setLocState("detected");
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
+
+                <p className="mt-2 text-xs text-slate-500">
+                  Location permission helps us find the closest verified response units. Your
+                  alert still goes through even if GPS is unavailable.
+                </p>
+              </div>
+
+              {error && (
+                <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-lg bg-orange-600 px-6 py-3.5 text-base font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-60"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    Sending Emergency Alert...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-5 w-5" />
+                    Send Emergency Alert
+                  </>
+                )}
+              </button>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
+                <span>
+                  Assistance tool only &bull; Call <strong>100</strong> / <strong>1114</strong> in
+                  life-threatening emergencies.
+                </span>
+                <button
+                  type="button"
+                  onClick={loadSindhupalchokDemo}
+                  className="font-medium text-sky-700 hover:underline"
+                >
+                  Load Sindhupalchok demo
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+      </main>
     </div>
   );
 }

@@ -17,22 +17,41 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Sajag AI"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
 
-    # Database: PostgreSQL primary, SQLite fallback for local development
+    # Database
     database_url: str = "sqlite:///./sajag_local.db"
 
-    # Google Gemini API
+    # Gemini AI
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
 
-    # Storage
+    # SMS Provider (demo | twilio | disabled)
+    sms_provider: str = "demo"
+    sms_api_key: str = ""
+    sms_api_secret: str = ""
+    sms_sender_id: str = "SAJAGAI"
+    demo_test_phone: str = ""
+
+    # Safety & Auth
+    demo_mode: bool = True
+    auth_secret_key: str = "dev-sajag-ai-auth-secret-change-in-production"
+    enable_reverse_geocoding: bool = True
+    rate_limit_window_sec: int = 60
+    rate_limit_max_reports: int = 8
+
+    # Optional Email (SMTP)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "alerts@sajag.local"
+
+    # Storage & CORS
     storage_backend: str = "local"
     upload_dir: str = "uploads"
     max_image_size_mb: int = 10
     max_audio_size_mb: int = 15
-
-    # CORS
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @property
